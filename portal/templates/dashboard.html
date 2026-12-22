@@ -28,6 +28,7 @@ nav a:hover{background:#e1effc}nav span{color:#526880}
 {% if esxi_url %}<a href="{{ esxi_url }}" target="_blank" rel="noopener noreferrer">vSphere Host Client ↗</a>{% else %}<span title="Chưa đặt ESXI_URL">vSphere · Chưa cấu hình</span>{% endif %}
 {% endif %}<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Đăng xuất</button></form></nav></header>
 {% if is_admin %}{% include "cloud.html" %}{% endif %}
+{% include "spaces.html" %}
 <small>THIẾT BỊ CỦA TÔI</small>
 <div class="row"><h1>{{ user.hostname }}</h1><span id="status">Đang kiểm tra…</span></div>
 <div class="row"><span id="uptime"></span><small id="last"></small></div>

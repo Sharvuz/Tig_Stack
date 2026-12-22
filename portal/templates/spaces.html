@@ -1,0 +1,26 @@
+<section id="spaces" style="margin:16px 0 26px">
+ <div class="row"><h2>Không gian máy ảo</h2><div class="tabs">
+ <button id="teamTab" aria-pressed="true">Lab dùng chung</button>
+ <button id="ownTab" aria-pressed="false">ESXi riêng</button></div></div>
+ <p role="alert" id="spaceError"></p>
+ <div id="labView">
+ {% if is_admin %}
+ <p>Chọn tài khoản được cấp máy. Quyền được lưu, phiên cho phép thao tác trên host kết thúc khi admin ngắt kết nối hoặc hết 15 phút.</p>
+ <div class="row"><form id="grantForm"><input name="username" placeholder="Tài khoản Portal" required maxlength="48">
+ <button>Cấp quyền</button></form>
+ <button id="labToggle">Mở phiên chia sẻ</button></div>
+ <div id="grantList"></div>
+ {% endif %}
+ <p id="labMessage"></p><div id="labMachines"></div>
+ <small>Tối đa 2 VM cấp qua lab, mỗi tài khoản 1 VM. Mỗi VM có 1 vCPU, 1 GiB RAM và 8 GiB đĩa. Máy trống, chưa nối mạng. Liên hệ admin để cài hệ điều hành và cấu hình mạng riêng.</small>
+ </div>
+ <div id="ownView" hidden>
+ <p>Quản lý ESXi ở mạng của bạn. Mật khẩu được nhập tại máy chạy connector.</p>
+ <p><a href="/api/space/connector.zip" id="connectorLink">1. Tải connector Windows / Ubuntu</a> · Giải nén và làm theo CONNECTOR.md.</p>
+ <form id="pairForm"><input name="label" placeholder="Tên host, ví dụ Lab ở nhà" maxlength="48" required>
+ <button>2. Tạo mã ghép</button></form>
+ <p id="pairOutput" hidden>Mã dùng một lần trong 5 phút, chỉ nhập vào connector của bạn.
+ <input id="pairCode" readonly style="width:100%"><button id="hidePair" class="light">Ẩn mã</button></p>
+ <div id="privateList"></div></div>
+</section>
+<script defer src="/static/spaces.js"></script>

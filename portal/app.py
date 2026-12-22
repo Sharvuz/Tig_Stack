@@ -15,6 +15,7 @@ from urllib.parse import urlencode, urlsplit
 
 import requests
 import cloud
+import tenants
 from flask import Flask, Response, abort, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -443,3 +444,5 @@ def metrics():
 
 
 cloud.install(app, db, find_user, csrf_check)
+
+tenants.install(app, db, find_user, csrf_check)

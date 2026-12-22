@@ -1,0 +1,34 @@
+body{background:#f4f7fa;color:#122b43;font:15px/1.55 system-ui,sans-serif;margin:0}
+main{max-width:1150px;padding:24px;margin:auto}
+header{padding-bottom:18px;border-bottom:1px solid #d9e2ec;margin-bottom:22px}
+.brand{display:inline-flex;align-items:center;gap:10px;font-weight:750;font-size:19px;letter-spacing:-.5px}
+.brand:before{content:"";width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#0b9385 35%,white 35% 41%,#15518a 41% 66%,white 66% 72%,#112f50 72%)}
+button,input,select{border-radius:8px;padding:9px 13px;font:inherit;border:1px solid #c9d7e4;box-sizing:border-box}
+button{font-weight:600;background:#145a96;color:white;cursor:pointer;border-color:transparent}
+button:hover{filter:brightness(.94)}button:disabled{opacity:.5;cursor:wait}
+button.light,nav a{color:#234c6b;background:white;border:1px solid #d2dfe8}
+button.danger{background:#ae303d}
+.cloudHero{border-radius:17px;background:linear-gradient(116deg,#102d4c,#12465b);color:white;padding:24px;margin:16px 0}
+.cloudHero small,.cloudHero p{color:#c9e1ef}
+.cloudHero h1{font-size:26px}.cloudHero button,.auth button{background:#08796d}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:15px;margin-top:20px}
+.stats div{border-left:2px solid #53c6b8;padding-left:14px}
+.stats strong{display:block;font-size:23px}
+#cloudPanel{margin-bottom:28px}
+#cloudPanel [hidden],body [hidden]{display:none!important}
+#cloudPanel section{padding:20px}
+.scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;white-space:nowrap;margin:14px 0}
+td,th{padding:13px 10px;border-bottom:1px solid #e1eaf0}
+th{background:#f1f6fa;color:#48627a;font-size:13px}
+td small{display:block}td button{padding:5px 10px}
+.online{color:#067567;font-weight:bold}
+dialog,.auth main{background:white;color:#122b43;width:min(92vw,430px);box-sizing:border-box;padding:26px;border:1px solid #dae4ed;border-radius:18px;box-shadow:0 20px 70px #16335314}
+dialog::backdrop{background:#10283a80}
+dialog label,.auth label{display:block;margin:14px 0}
+dialog input,dialog select,.auth input{display:block;width:100%;margin-top:5px}
+.auth main{margin:10vh auto}.auth h1,dialog h2{margin-bottom:4px}
+.auth button{width:100%}.auth a{color:#145a96}
+.auth p,dialog p{color:#526880}
+[role=alert],.auth [role=alert]{color:#ab2539}
+@media(max-width:680px){main{padding:12px}.cloudHero{padding:16px}.stats{grid-template-columns:1fr 1fr}.stats strong{font-size:18px}}

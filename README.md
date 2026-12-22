@@ -5,7 +5,7 @@ Xây dựng hệ thống quản lý và giám sát thiết bị trên nền tả
 
 Người dùng tự đăng ký, đặt tên thiết bị, chọn chỉ số rồi chạy một lệnh trên Windows hoặc Ubuntu. Portal hiển thị số liệu riêng của tài khoản và cho phép thay đổi cấu hình từ xa. Quản trị viên dùng Grafana để theo dõi nhiều thiết bị, nhận cảnh báo Discord và kiểm tra tài nguyên của máy chủ VMware ESXi.
 
-[Kiến trúc](#kien-truc) · [Cài đặt](#cai-dat) · [HTTPS](#https) · [Kết nối thiết bị](#agent) · [Grafana](#grafana) · [ESXi](#esxi) · [Kiểm thử](#test) · [Demo trước GVHD](#demo) · [Xử lý lỗi](#loi)
+[Quản trị VM trên Portal và Tailscale Funnel](PRIVATE-CLOUD.md) · [Kiến trúc](#kien-truc) · [Cài đặt](#cai-dat) · [HTTPS](#https) · [Kết nối thiết bị](#agent) · [Grafana](#grafana) · [ESXi](#esxi) · [Kiểm thử](#test) · [Demo trước GVHD](#demo) · [Xử lý lỗi](#loi)
 
 > **Phạm vi lab** — Mỗi tài khoản quản lý một cấu hình thiết bị hiện hành. InfluxDB trong Compose tắt xác thực và công bố cổng 8086. Hãy giới hạn cổng này ở mạng quản trị trước khi thử nghiệm. Chỉ chia sẻ địa chỉ HTTPS của Portal cho người dùng bên ngoài.
 

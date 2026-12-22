@@ -21,6 +21,9 @@ services:
     restart: unless-stopped
   portal:
     build: ./portal
+    env_file:
+      - path: ./private-cloud.env
+        required: false
     environment:
       ESXI_URL: "${ESXI_URL:-https://192.168.1.54}"
       GRAFANA_URL: "${GRAFANA_URL:-http://192.168.1.44:3000}"

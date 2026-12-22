@@ -20,12 +20,15 @@ nav a,nav span{padding:7px 12px;border-radius:8px;border:1px solid #bed0df;text-
 nav a:hover{background:#e1effc}nav span{color:#526880}
 .tabs button[aria-pressed=false]{background:#eef4fa;color:#124e87}
 </style>
+<link rel="stylesheet" href="/static/cloud.css">
 <main>
-<header><b>TIG Cloud · {{ user.username }}</b>
-<nav>
+<header><b class="brand">TIG Cloud · {{ user.username }}</b>
+<nav>{% if is_admin %}
 {% if grafana_url %}<a href="{{ grafana_url }}" target="_blank" rel="noopener noreferrer">Admin Grafana ↗</a>{% endif %}
 {% if esxi_url %}<a href="{{ esxi_url }}" target="_blank" rel="noopener noreferrer">vSphere Host Client ↗</a>{% else %}<span title="Chưa đặt ESXI_URL">vSphere · Chưa cấu hình</span>{% endif %}
-<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Đăng xuất</button></form></nav></header>
+{% endif %}<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Đăng xuất</button></form></nav></header>
+{% if is_admin %}{% include "cloud.html" %}{% endif %}
+<small>THIẾT BỊ CỦA TÔI</small>
 <div class="row"><h1>{{ user.hostname }}</h1><span id="status">Đang kiểm tra…</span></div>
 <div class="row"><span id="uptime"></span><small id="last"></small></div>
 <div class="row"><label>Nguồn dữ liệu <select id="source">

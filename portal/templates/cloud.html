@@ -1,0 +1,39 @@
+<div id="cloudPanel">
+<div class="cloudHero">
+ <div class="row"><div><small>PRIVATE CLOUD &nbsp; / &nbsp; VMWARE ESXi</small>
+ <h1>Hạ tầng máy ảo</h1></div>
+ <button id="cloudConnect" type="button">Đăng nhập ESXi</button></div>
+ <p id="cloudState">Kết nối ESXi để xem tài nguyên và quản lý máy ảo.</p>
+ <div class="stats" id="cloudStats"></div>
+</div>
+<p id="cloudError" role="alert"></p>
+<section id="cloudList" hidden>
+ <div class="row"><h2>Máy ảo trên ESXi</h2><div class="row">
+ <input type="search" placeholder="Tìm tên máy hoặc IP" aria-label="Tìm máy ảo" id="cloudSearch">
+ <button id="cloudAdd">＋ Tạo máy ảo</button></div></div>
+ <div class="scroll"><table><thead><tr><th>Máy ảo / IP</th><th>Nguồn</th><th>CPU đang dùng</th><th>RAM trên host</th><th>Đã lưu</th><th>Thao tác</th></tr></thead>
+ <tbody id="cloudRows"></tbody></table></div>
+ <small>Chỉ xóa được máy do Portal tạo, đã tắt và không có snapshot. Các máy có sẵn được bảo vệ.</small>
+</section>
+<dialog id="cloudDialog" aria-labelledby="cloudTitle">
+<form id="cloudForm">
+ <h2 id="cloudTitle"></h2>
+ <div id="cloudLogin">
+ <p>Dùng tài khoản ESXi được cấp quyền trên host 192.168.1.54. Phiên quản trị kéo dài 15 phút.</p>
+ <label>Tài khoản ESXi<input name="user" autocomplete="off" required maxlength="80"></label>
+ <label>Mật khẩu ESXi<input name="password" type="password" required autocomplete="off" maxlength="256"></label>
+ </div>
+ <div id="cloudCreate">
+ <p>Máy trống dành cho Ubuntu 64-bit, gắn mạng VM Network. Cài hệ điều hành và Telegraf sau trong vSphere.</p>
+ <label>Tên máy<input name="name" required pattern="[A-Za-z][A-Za-z0-9_\-]{2,47}" placeholder="VD Ubuntu-Demo-01"></label>
+ <label>CPU<select name="cores"><option value="1">1 vCPU</option><option value="2">2 vCPU</option></select></label>
+ <label>RAM<select name="ram"><option value="1024">1 GiB</option><option value="2048" selected>2 GiB</option><option value="4096">4 GiB</option></select></label>
+ <label>Ổ đĩa trên TIG-VMFS-Data<select name="size">{% for n in (8,12,16,20) %}<option value="{{ n }}">{{ n }} GiB</option>{% endfor %}</select></label>
+ </div>
+ <div id="cloudDelete"><p>Xóa vĩnh viễn máy ảo cùng ổ đĩa và dữ liệu. Không thể hoàn tác.</p>
+ <label>Nhập chính xác <b id="cloudTarget"></b> để xác nhận<input name="confirm" required autocomplete="off"></label></div>
+ <p role="alert" id="cloudNotice"></p>
+ <div class="row"><button class="light" id="cloudCancel" type="button">Hủy</button><button id="cloudSubmit"></button></div>
+</form></dialog>
+</div>
+<script defer src="/static/cloud.js"></script>

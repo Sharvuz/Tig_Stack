@@ -14,6 +14,7 @@ import zlib
 from urllib.parse import urlencode, urlsplit
 
 import requests
+import cloud
 from flask import Flask, Response, abort, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -102,7 +103,7 @@ def index():
         return redirect(url_for("login"))
     base = public_origin()
     args = {"token": user["token"], "base": base}
-    return render_template("dashboard.html", user=user, plugins=plugins,
+    return render_template("dashboard.html", user=user, plugins=plugins, is_admin=cloud.admin(user),
                            device_types=device_types, esxi_url=admin_url("ESXI_URL"),
                            grafana_url=admin_url("GRAFANA_URL"), csrf=csrf_token(),
                            config=url_for("agent_config", **args),
@@ -141,6 +142,7 @@ def login():
             if not user or len(password) > 256 or not check_password_hash(user["password_hash"], password):
                 error = "Tên tài khoản hoặc mật khẩu không đúng."
         if not error:
+            cloud.forget()
             session.clear()
             session["username"] = username
             return redirect(url_for("index"))
@@ -150,6 +152,7 @@ def login():
 @app.post("/logout")
 def logout():
     csrf_check()
+    cloud.forget()
     session.clear()
     return redirect(url_for("login"))
 
@@ -227,6 +230,8 @@ def origin():
 
 @app.after_request
 def private_responses(response):
+    response.headers["X-Frame-Options"]="DENY"
+    response.headers["X-Content-Type-Options"]="nosniff"
     if not request.path.startswith("/influx/"):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -435,3 +440,6 @@ def metrics():
     return {"device_type": user["device_type"], "hostname":host, "version":user["config_version"], "series":series, "disks":disks,
             "last":last, "uptime":uptime, "online":bool(last and time.time()-last <= max(20,interval*3+5))}
 
+
+
+cloud.install(app, db, find_user, csrf_check)

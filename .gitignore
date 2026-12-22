@@ -19,3 +19,5 @@ __pycache__/
 portal/data/
 telegraf.conf
 discord-webhook.txt
+
+private-cloud.env

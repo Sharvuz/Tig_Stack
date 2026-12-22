@@ -118,12 +118,8 @@ def finished(task):
     abort(504)
 
 
-def change(action, body, dc, host, conn, owner=None):
-    if not conn.in_transaction:
-        conn.execute("BEGIN IMMEDIATE")
-    shared = owner is not None
-    if action not in ("create", "delete", "start", "shutdown"):
-        abort(400)
+def change(action, body, dc, host, conn):
+    conn.execute("BEGIN IMMEDIATE")
     name = body.get("name")
     if not isinstance(name,str) or not re.fullmatch("[A-Za-z][A-Za-z0-9_-]{2,47}",name):
         abort(400)
@@ -131,59 +127,27 @@ def change(action, body, dc, host, conn, owner=None):
         cores, ram, size = (body.get(k) for k in ("cores","ram","size"))
         if any(type(v) is not int for v in (cores,ram,size)) or cores not in (1,2) or ram not in (1024,2048,4096) or size not in (8,12,16,20):
             abort(400)
-        if shared:
-            if (cores,ram,size)!=(1,1024,8):
-                abort(400)
-            if conn.execute("SELECT count(*) FROM tenant_vms").fetchone()[0]>=2 or conn.execute("SELECT 1 FROM tenant_vms WHERE owner=?",(owner,)).fetchone():
-                abort(409)
-            name=f"tig-{owner}-{name}"
         if any(v.name.lower()==name.lower() for v in host.vm):
             abort(409)
         ds = next((x for x in host.datastore if x.name==STORE),None)
-        net = None if shared else next((x for x in host.network if x.name==NET),None)
-        if (not shared and not net) or not ds or not ds.summary.accessible or ds.summary.freeSpace < (size+2)*2**30:
+        net = next((x for x in host.network if x.name==NET),None)
+        if not net or not ds or not ds.summary.accessible or ds.summary.freeSpace < (size+2)*2**30:
             abort(422)
         spec = specification(name,cores,ram,size,net)
-        if shared:
-            # No path to the management LAN from shared guest hardware.
-            spec.deviceChange=list(spec.deviceChange[:2])
         vm = finished(dc.vmFolder.CreateVM_Task(config=spec, pool=host.parent.resourcePool, host=host))
-        if shared:
-            conn.execute("INSERT INTO tenant_vms VALUES (?,?,?)",(vm.config.instanceUuid,name,owner))
-        else:
-            conn.execute("INSERT INTO cloud_vms VALUES (?,?)",(vm.config.instanceUuid,name))
+        conn.execute("INSERT INTO cloud_vms VALUES (?,?)",(vm.config.instanceUuid,name))
     else:
         uid = body.get("id")
-        if not isinstance(uid,str):
-            abort(400)
-        allowed = (conn.execute("SELECT 1 FROM tenant_vms WHERE uuid=? AND name=? AND owner=?",(uid,name,owner))
-                   if shared else conn.execute("SELECT 1 FROM cloud_vms WHERE uuid=? AND name=?",(uid,name)))
-        if not allowed.fetchone():
+        if not isinstance(uid,str) or not conn.execute("SELECT 1 FROM cloud_vms WHERE uuid=? AND name=?",(uid,name)).fetchone():
             abort(403)
         vm = next((v for v in host.vm if v.summary.config and v.summary.config.instanceUuid==uid),None)
-        if not vm or vm.name!=name or vm.config.template or vm.config.instanceUuid!=uid:
-            abort(409)
-        if action=="shutdown":
-            if vm.runtime.powerState!="poweredOn" or vm.guest.toolsRunningStatus!="guestToolsRunning":
-                abort(409)
-            vm.ShutdownGuest()
-            return {"ok":True}
-        if vm.runtime.powerState!="poweredOff" or vm.snapshot:
+        if not vm or vm.name!=name or vm.runtime.powerState!="poweredOff" or vm.snapshot or vm.config.template:
             abort(409)
         disks = [d for d in vm.config.hardware.device if isinstance(d,vim.vm.device.VirtualDisk)]
         if len(disks)!=1 or not disks[0].backing.fileName.startswith(f"[{STORE}] {name}/") or vm.config.instanceUuid!=uid:
             abort(409)
-        if action=="start":
-            if shared and (vm.config.hardware.numCPU!=1 or vm.config.hardware.memoryMB!=1024
-                           or any(isinstance(d,vim.vm.device.VirtualEthernetCard) for d in vm.config.hardware.device)):
-                abort(409)
-            finished(vm.PowerOnVM_Task())
-            return {"ok":True}
         finished(vm.Destroy_Task())
-        if shared:
-            conn.execute("DELETE FROM tenant_vms WHERE uuid=? AND owner=?",(uid,owner))
-        else:
-            conn.execute("DELETE FROM cloud_vms WHERE uuid=?",(uid,))
+        conn.execute("DELETE FROM cloud_vms WHERE uuid=?",(uid,))
     return {"ok":True}
 
 

@@ -1,0 +1,159 @@
+{
+  "title": "TIG \u00b7 ESXi Host",
+  "uid": "tig-esxi-host",
+  "schemaVersion": 39,
+  "panels": [
+    {
+      "id": 1,
+      "title": "CPU (%)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "dg7yome7y6i9sf"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "dg7yome7y6i9sf"
+          },
+          "rawQuery": true,
+          "query": "SELECT last(\"cpu_percent\") FROM \"esxi_host\" WHERE $timeFilter GROUP BY time(30s) fill(null)",
+          "resultFormat": "time_series",
+          "alias": "CPU (%)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "RAM (%)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "dg7yome7y6i9sf"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "dg7yome7y6i9sf"
+          },
+          "rawQuery": true,
+          "query": "SELECT last(\"ram_percent\") FROM \"esxi_host\" WHERE $timeFilter GROUP BY time(30s) fill(null)",
+          "resultFormat": "time_series",
+          "alias": "RAM (%)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Datastore (%)",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "dg7yome7y6i9sf"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "dg7yome7y6i9sf"
+          },
+          "rawQuery": true,
+          "query": "SELECT last(\"used_percent\") FROM \"esxi_datastore\" WHERE $timeFilter GROUP BY time(30s),\"datastore\" fill(null)",
+          "resultFormat": "time_series",
+          "alias": "$tag_datastore"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Datastore \u00b7 Free",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 9
+      },
+      "datasource": {
+        "type": "influxdb",
+        "uid": "dg7yome7y6i9sf"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "influxdb",
+            "uid": "dg7yome7y6i9sf"
+          },
+          "rawQuery": true,
+          "query": "SELECT last(\"free_bytes\") FROM \"esxi_datastore\" WHERE $timeFilter GROUP BY time(30s),\"datastore\" fill(null)",
+          "resultFormat": "time_series",
+          "alias": "$tag_datastore"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      }
+    }
+  ],
+  "refresh": "30s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "tags": [
+    "TIG",
+    "ESXi"
+  ]
+}

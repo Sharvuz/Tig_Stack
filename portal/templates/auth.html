@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ 'Đăng ký' if register else 'Đăng nhập' }} | TIG Cloud</title>
+<style>
+body{font:16px system-ui;background:#eef2f6;color:#142337;margin:0;padding:8vh 1rem}
+main{max-width:24rem;margin:auto;background:white;padding:2rem;border-radius:1rem}
+label,input{display:block}input{box-sizing:border-box;width:100%;padding:.65rem;margin:.3rem 0 1rem}
+button{font:inherit;padding:.55rem 1rem;background:#135fa5;color:white;border:0;border-radius:.35rem}
+[role=alert]{color:#a12618}
+</style>
+<main>
+  <h1>{{ 'Đăng ký' if register else 'Đăng nhập' }}</h1>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Tên tài khoản <input name="username" autocomplete="username" maxlength="48" required></label>
+    <label>Mật khẩu <input type="password" name="password" autocomplete="{{ 'new-password' if register else 'current-password' }}" maxlength="256" required></label>
+    <button>{{ 'Tạo tài khoản' if register else 'Đăng nhập' }}</button>
+  </form>
+  <p><a href="{{ '/login' if register else '/register' }}">{{ 'Đăng nhập' if register else 'Đăng ký tài khoản' }}</a></p>
+</main>
+</html>

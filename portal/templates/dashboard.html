@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ user.hostname }} · TIG Cloud</title>
+<script src="/static/chart.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6fa;color:#142840;font:16px/1.5 system-ui}
+main{max-width:1050px;margin:auto;padding:20px}header,.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+section,article{background:white;border:1px solid #dae3ee;border-radius:14px;padding:18px;margin-top:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}article{min-width:0}
+h1,h2,p{margin:6px 0}h1{overflow-wrap:anywhere}h2{font-size:18px}small{color:#526880}
+button,input,select{font:inherit;padding:8px;border:1px solid #b3c3d4;border-radius:8px;max-width:100%}
+button{background:#124e87;color:white;cursor:pointer}a{color:#124e87}strong{font-size:20px}
+.plot{height:145px;margin-top:10px}label{display:inline-block;margin:6px 10px 6px 0}
+code,input.command{width:100%;font:14px monospace;margin:6px 0;background:#eff5fb}
+#status{font-weight:bold} @media(max-width:680px){.grid{grid-template-columns:1fr}main{padding:12px}}
+nav{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+nav a,nav span{padding:7px 12px;border-radius:8px;border:1px solid #bed0df;text-decoration:none}
+nav a:hover{background:#e1effc}nav span{color:#526880}
+.tabs button[aria-pressed=false]{background:#eef4fa;color:#124e87}
+</style>
+<main>
+<header><b>TIG Cloud · {{ user.username }}</b>
+<nav>
+{% if grafana_url %}<a href="{{ grafana_url }}" target="_blank" rel="noopener noreferrer">Admin Grafana ↗</a>{% endif %}
+{% if esxi_url %}<a href="{{ esxi_url }}" target="_blank" rel="noopener noreferrer">vSphere Host Client ↗</a>{% else %}<span title="Chưa đặt ESXI_URL">vSphere · Chưa cấu hình</span>{% endif %}
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Đăng xuất</button></form></nav></header>
+<div class="row"><h1>{{ user.hostname }}</h1><span id="status">Đang kiểm tra…</span></div>
+<div class="row"><span id="uptime"></span><small id="last"></small></div>
+<div class="row"><label>Nguồn dữ liệu <select id="source">
+<option value="{{ user.device_type }}">{{ device_types[user.device_type] }}</option>
+<option value="">Mọi loại · gồm lịch sử cũ</option></select></label>
+<small>10 phút gần nhất · Cập nhật mỗi 5 giây</small></div>
+<div class="grid">
+{% set names = [('cpu','CPU'),('mem','RAM'),('disk','Disk · phân vùng cao nhất'),('net','Network · nhận / gửi')] %}
+{% for key,label in names %}
+<article id="{{ key }}"><div class="row"><b>{{ label }}</b><strong>—</strong></div>
+<div class="plot"><canvas></canvas></div></article>
+{% endfor %}
+</div>
+<section>
+<div class="row"><h2>Cấu hình thiết bị</h2><small>Phiên bản {{ user.config_version }}</small></div>
+<form method="post" action="/api/settings">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Tên thiết bị <input required name="hostname" maxlength="63" value="{{ user.hostname }}"></label>
+<label>Loại thiết bị <select name="device_type">
+{% for key,label in device_types.items() %}<option value="{{ key }}" {{ 'selected' if user.device_type==key }}>{{ label }}</option>{% endfor %}
+</select></label>
+<label>Chu kỳ <select name="interval_sec">{% for n in (2,5,10,30) %}<option value="{{ n }}" {{ 'selected' if n==user.interval_sec }}>{{ n }} giây</option>{% endfor %}</select></label>
+<div class="row"><div>{% for key,label in names %}
+<label><input type="checkbox" name="enable_{{ key }}" {{ 'checked' if user['enable_'+key] }}> {{ label.split(' ·')[0] }}</label>
+{% endfor %}</div><button>Lưu cấu hình</button></div></form>
+</section>
+<section><h2>Kết nối thiết bị</h2>
+<p>Chạy một lần trên máy cần giám sát. Lệnh chứa token riêng của tài khoản.</p>
+<div class="tabs"><button type="button" onclick="choose('ps1')" id="tab-ps1">Windows</button>
+<button type="button" onclick="choose('sh')" id="tab-sh">Linux (Bash)</button></div>
+{% for id,label in [('ps1','Windows · PowerShell quản trị'),('sh','Ubuntu · Bash')] %}
+<div id="panel-{{ id }}"><label for="cmd-{{ id }}">{{ label }}</label>
+<button type="button" onclick="copyCommand('{{ id }}',this)">Sao chép</button>
+<input class="command" id="cmd-{{ id }}" readonly onclick="this.select()"></div>
+{% endfor %}
+<a id="config">Tải telegraf.conf</a></section></main>
+<script>
+function choose(active){
+  for(const id of ['ps1','sh']){
+    document.getElementById('panel-'+id).hidden=id!==active;
+    document.getElementById('tab-'+id).setAttribute('aria-pressed',String(id===active));
+  }
+}
+choose({{ ('sh' if user.device_type=='esxi_vm' else 'ps1')|tojson }});
+const source=document.getElementById('source');
+let timer,sequence=0;
+source.onchange=()=>refresh();
+const root=window.location.origin;
+const params=new URLSearchParams({base:root,token:{{ user.token|tojson }}});
+function agent(path){
+  const url=new URL('/api/agent/'+path,root);
+  url.search=params.toString();
+  return url.href;
+}
+document.querySelector('#config').href=agent('config');
+document.querySelector('#cmd-sh').value="curl -fsS '"+agent('script.sh')+"' | sudo bash";
+document.querySelector('#cmd-ps1').value="& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri '"+agent('script.ps1')+"').Content))";
+async function copyCommand(id,button){
+  const field=document.getElementById('cmd-'+id);
+  field.select();
+  try{await navigator.clipboard.writeText(field.value);button.textContent='Đã chép'}
+  catch{button.textContent=document.execCommand('copy')?'Đã chép':'Nhấn Ctrl+C'}
+}
+const charts={};
+function draw(key,rows){
+  const el=document.getElementById(key), net=key==='net';
+  const value=el.querySelector('strong'),plot=el.querySelector('.plot');
+  plot.hidden=!rows?.length;
+  if(!rows?.length){value.textContent=rows?'Chờ dữ liệu':'Đã tắt';return}
+  const fmt=n=>net?(n/1024).toFixed(1)+' KiB/s':n.toFixed(1)+'%';
+  value.textContent=rows.at(-1).slice(1).map(fmt).join(' / ');
+  const datasets=(net?['Nhận','Gửi']:[key]).map((label,i)=>({
+    label,data:rows.map(row=>row[i+1]),borderColor:i?'#db701e':'#087c87',pointRadius:0,borderWidth:2
+  }));
+  const data={labels:rows.map(row=>new Date(row[0]*1000).toLocaleTimeString('vi-VN')),datasets};
+  if(charts[key]){charts[key].data=data;charts[key].update();return}
+  charts[key]=new Chart(el.querySelector('canvas'),{type:'line',data,options:{
+    responsive:true,maintainAspectRatio:false,animation:false,interaction:{intersect:false,mode:'index'},
+    plugins:{legend:{display:net},tooltip:{callbacks:{label:ctx=>fmt(ctx.raw)}}},
+    scales:{x:{ticks:{maxTicksLimit:4,maxRotation:0}},y:{min:0,max:net?undefined:100,ticks:{maxTicksLimit:4,callback:fmt}}}
+  }});
+}
+async function refresh(){
+  clearTimeout(timer);
+  const current=++sequence;
+  const state=document.getElementById('status');
+  try{
+    const res=await fetch('/api/metrics?device_type='+encodeURIComponent(source.value),{cache:'no-store'});
+    if(res.status===401){location.href='/login';return}
+    if(!res.ok)throw Error();
+    const m=await res.json();
+    if(current!==sequence)return;
+    state.textContent=m.online?'● Online':'○ Offline';
+    state.style.color=m.online?'#087553':'#a43026';
+    const t=m.uptime;
+    document.getElementById('uptime').textContent=t==null?'Uptime —':'Uptime '+Math.floor(t/86400)+' ngày '+Math.floor(t/3600)%24+' giờ '+Math.floor(t/60)%60+' phút';
+    document.getElementById('last').textContent=m.last?'Ghi nhận lúc '+new Date(m.last*1000).toLocaleString('vi-VN'):'Chưa có dữ liệu';
+    for(const key of ['cpu','mem','disk','net'])draw(key,m.series[key]);
+  }catch{state.textContent='Lỗi cập nhật dữ liệu';state.style.color='#a43026'}
+  if(current===sequence)timer=setTimeout(refresh,5000);
+}
+refresh();
+</script></html>

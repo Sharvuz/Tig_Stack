@@ -1,0 +1,19 @@
+services:
+  esxi-collector:
+    build: .
+    restart: unless-stopped
+    mem_limit: 96m
+    env_file: .env
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [tig]
+    logging:
+      options:
+        max-size: "2m"
+        max-file: "2"
+networks:
+  tig:
+    external: true
+    name: tig-cloud_default
+

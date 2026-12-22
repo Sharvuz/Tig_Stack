@@ -1,7 +1,7 @@
 (()=>{
 const el=id=>document.getElementById(id);
 const csrf=document.querySelector('input[name=csrf]').value;
-let busy=false,seq=0,hideTimer;
+let busy=false,seq=0,hideTimer,pair=null;
 function add(parent,tag,text){
  const n=document.createElement(tag);n.textContent=text;parent.append(n);return n;
 }
@@ -19,24 +19,40 @@ async function send(path,data){
  try{
   const result=await request(path,data);el('spaceError').textContent='';
   if(result.code){
+   if(!el('pairBox').open)return;
+   pair=result;el('pairDone').textContent='';el('pairError').textContent='';
+   displayCommand();
    el('pairForm').hidden=true;el('pairCode').value=result.code;el('pairOutput').hidden=false;
-   clearTimeout(hideTimer);hideTimer=setTimeout(hide,300000);
+   const until=Date.now()+300000;
+   function tick(){
+    const seconds=Math.ceil((until-Date.now())/1000);
+    if(seconds<=0){hide();el('pairDone').textContent='Lệnh đã hết hạn. Hãy tạo lệnh mới.';return}
+    el('pairClock').textContent='Còn '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+   }
+   tick();hideTimer=setInterval(tick,1000);
   }
   await refresh();
  }catch(e){el(el('pairBox').open?'pairError':'spaceError').textContent=e.message}
  finally{busy=false}
 }
 function hide(){
- clearTimeout(hideTimer);el('pairCode').value='';el('pairOutput').hidden=true;el('pairForm').hidden=false;
- el('pairError').textContent='';el('copyPair').textContent='Sao chép mã';
+ clearInterval(hideTimer);pair=null;el('pairCommand').value='';el('pairDone').textContent='';
+ el('pairCode').value='';el('pairOutput').hidden=true;el('pairForm').hidden=false;
+ el('pairError').textContent='';el('copyPair').textContent='Sao chép lệnh';
 }
-el('portalOrigin').value=location.origin;
+function displayCommand(){
+ if(!pair)return;
+ el('pairCommand').value=connectorCommand(el('pairOS').value,location.origin,pair);
+ el('copyPair').textContent='Sao chép lệnh';
+}
+el('pairOS').value=/Linux/i.test(navigator.platform)?'bash':'ps';
+el('pairOS').onchange=displayCommand;
 el('newHost').onclick=()=>{hide();el('pairBox').showModal()};
 el('hidePair').onclick=()=>el('pairBox').close();
 el('pairBox').onclose=hide;
 el('copyPair').onclick=async()=>{
- try{await navigator.clipboard.writeText(el('pairCode').value);el('copyPair').textContent='Đã chép'}
- catch{el('pairCode').select()}
+ try{await navigator.clipboard.writeText(el('pairCommand').value);el('copyPair').textContent='Đã chép'}
+ catch{el('pairCommand').select();el('copyPair').textContent='Nhấn Ctrl+C để sao chép'}
 };
 el('guestCancel').onclick=()=>el('guestBox').close();
 el('guestForm').onsubmit=e=>{
@@ -79,6 +95,9 @@ async function refresh(){
  const n=++seq;
  try{
   const d=await request('space');if(seq!==n)return;
+  if(pair && d.hosts.some(h=>h.id===pair.id && h.paired)){
+   hide();el('pairForm').hidden=true;el('pairDone').textContent='Đã ghép tài khoản. Hoàn tất đăng nhập ESXi trong terminal để bắt đầu đồng bộ.';
+  }
   const hosts=el('privateList');hosts.replaceChildren();
   if(!d.hosts.length)add(hosts,'p','Kết nối host để xem tài nguyên và quản lý VM ngay tại đây. Mật khẩu ESXi chỉ nhập tại máy chạy connector.');
   for(const h of d.hosts){

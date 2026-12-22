@@ -13,7 +13,10 @@ from urllib.parse import urlsplit
 
 import requests
 from pyVim.connect import Disconnect
-import cloud
+if __package__:
+    from . import cloud
+else:
+    import cloud
 
 
 def post(base,action,key,body):
@@ -28,7 +31,8 @@ def post(base,action,key,body):
 
 def run():
     os.umask(0o077)
-    base=input("HTTPS Portal (ví dụ https://portal.example.org): ").strip().rstrip("/")
+    code=os.environ.pop("TIG_PAIR_CODE","")
+    base=(os.environ.pop("TIG_PORTAL_ORIGIN","") or input("HTTPS Portal: ")).strip().rstrip("/")
     url=urlsplit(base)
     if url.scheme!="https" or not url.hostname or url.username or url.password or url.path or url.query or url.fragment:
         raise SystemExit("Cần URL gốc HTTPS.")
@@ -43,20 +47,24 @@ def run():
     root.mkdir(mode=0o700,exist_ok=True)
     slot=hashlib.sha256((base+"|"+host+"|"+pin).encode()).hexdigest()
     path=root/(slot+".json")
+    if path.exists() and not code and input("Dùng lại kết nối cũ? [Y/n] ").lower()!="n":
+        state=json.loads(path.read_text())
+    else:
+        if path.exists() and input("Host này đã được ghép. Thay kết nối cục bộ? Gõ YES: ")!="YES":
+            raise SystemExit("Đã giữ kết nối cũ.")
+        state=post(base,"claim",code or getpass.getpass("Mã ghép 5 phút: ").strip(),{})
+        if not isinstance(state.get("id"),str) or not re.fullmatch("[0-9a-f]{32}",state["id"]):
+            raise SystemExit("Liên kết không hợp lệ.")
+        path.write_text(json.dumps(state))
+    print("Portal:",base," | Tài khoản:",state.get("account","đã ghép trước đây"))
+    print("Nếu đây không phải tài khoản của bạn, nhấn Ctrl+C để dừng.")
     cloud.HOST,cloud.PIN=host,pin
     user=input("Tài khoản ESXi: ").strip()
+    db=None
     si=cloud.connect(user=user,pwd=getpass.getpass("Mật khẩu ESXi: "))
     try:
         dc,h=cloud.objects(si)
         print("Host:",h.name)
-        if path.exists() and input("Dùng lại kết nối cũ? [Y/n] ").lower()!="n":
-            state=json.loads(path.read_text())
-        else:
-            print("Chỉ ghép với mã do chính bạn tạo trên tài khoản Portal của bạn.")
-            state=post(base,"claim",getpass.getpass("Mã ghép 5 phút: ").strip(),{})
-            path.write_text(json.dumps(state))
-        if not isinstance(state.get("id"),str) or not re.fullmatch("[0-9a-f]{32}",state["id"]):
-            raise SystemExit("Liên kết không hợp lệ.")
         db=sqlite3.connect(root/(slot+"-"+state["id"]+".db"))
         db.execute("CREATE TABLE IF NOT EXISTS cloud_vms(uuid TEXT PRIMARY KEY,name TEXT NOT NULL)")
         write=input("Bật quyền quản lý VM trong phiên này? Gõ YES, mặc định chỉ đọc: ")=="YES"
@@ -103,6 +111,8 @@ def run():
                 continue
             time.sleep(10)
     finally:
+        if db is not None:
+            db.close()
         Disconnect(si)
 
 

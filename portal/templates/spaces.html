@@ -5,12 +5,21 @@
  <div id="privateList"><small>Đang kiểm tra kết nối…</small></div>
  <dialog id="pairBox">
   <div class="row"><h2>Kết nối ESXi của bạn</h2><button class="light" id="hidePair">Đóng</button></div>
-  <p>1. Trên máy truy cập được ESXi, <a href="/api/space/connector.zip">tải connector</a>, giải nén và mở CONNECTOR.md.</p>
-  <p>2. Chạy connector, nhập địa chỉ Portal bên dưới rồi đăng nhập ESXi trên máy đó.</p>
-  <input id="portalOrigin" readonly aria-label="Địa chỉ Portal">
-  <p>3. Khi connector hỏi mã, nhập tên gợi nhớ và tạo mã ghép.</p>
-  <form id="pairForm"><label>Tên host<input name="label" placeholder="Ví dụ Máy chủ tại nhà" maxlength="48" required></label><button>Tạo mã ghép</button></form>
-  <div id="pairOutput" hidden><label>Mã dùng một lần trong 5 phút<input id="pairCode" readonly></label><button type="button" id="copyPair">Sao chép mã</button></div>
+  <p>Chạy một lệnh trên máy truy cập được ESXi. Mật khẩu ESXi chỉ nhập tại máy đó.</p>
+  <form id="pairForm">
+   <label>Tên hiển thị<input name="label" placeholder="Ví dụ Máy chủ tại nhà" maxlength="48" required></label>
+   <button>Tạo lệnh kết nối</button>
+  </form>
+  <div id="pairOutput" hidden>
+   <label>Hệ điều hành<select id="pairOS"><option value="ps">Windows · PowerShell</option><option value="bash">Ubuntu · Bash</option></select></label>
+   <label>Lệnh cài và ghép tài khoản<input id="pairCommand" class="command" readonly spellcheck="false"></label>
+   <button type="button" id="copyPair">Sao chép lệnh</button>
+   <p><b id="pairClock"></b> · Dùng một lần. Không chia sẻ lệnh này.</p>
+   <small>Dán lệnh vào terminal, xác nhận chứng chỉ rồi đăng nhập ESXi. Cần Python 3.10+ và venv. Giữ cửa sổ mở để đồng bộ.</small>
+   <details><summary>Cài thủ công</summary><a href="/api/space/connector.zip">Tải ZIP</a>
+    <label>Mã ghép<input id="pairCode" readonly></label></details>
+  </div>
+  <p id="pairDone" role="status"></p>
   <p role="alert" id="pairError"></p>
  </dialog>
  <dialog id="guestBox">
@@ -26,4 +35,5 @@
  </form>
  </dialog>
 </section>
+<script defer src="/static/quick.js"></script>
 <script defer src="/static/hosts.js"></script>

@@ -8,7 +8,7 @@ import tempfile
 import time
 from contextlib import closing
 
-from flask import abort, request, session
+from flask import Response, abort, request, session
 from pyVim.connect import SmartConnect, Disconnect
 from pyVmomi import vim, vmodl
 
@@ -191,7 +191,7 @@ def install(app, db, find_user, csrf_check):
         if request.method=="POST":
             csrf_check()
         if not request.is_secure and request.headers.get("X-Forwarded-Proto")!="https" and request.host!=os.getenv("TIG_FUNNEL_HOST"):
-            abort(426)
+            abort(Response("HTTPS required",status=426))
         body = request.get_json(silent=True) or {}
         if not isinstance(body,dict):
             abort(400)

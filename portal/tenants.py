@@ -1,4 +1,5 @@
 """Account-scoped, outbound-only ESXi connectors."""
+import base64
 import hashlib
 import io
 import json
@@ -9,7 +10,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from flask import abort, request, session, send_file
+from flask import Response, abort, request, session, send_file
 
 
 def digest(key):
@@ -27,7 +28,47 @@ def payload():
     return data
 
 
+WHEEL = "tig_esxi-1.0.0-py3-none-any.whl"
+
+
+def installer(root):
+    """Build a deterministic pure Python wheel from a fixed list of public files."""
+    root = Path(root)
+    info = "tig_esxi-1.0.0.dist-info"
+    requirements = (root / "requirements.txt").read_text().splitlines()
+    metadata = "Metadata-Version: 2.1\nName: tig-esxi\nVersion: 1.0.0\nRequires-Python: >=3.10\n"
+    metadata += "".join(f"Requires-Dist: {dep}\n" for dep in requirements
+                        if dep and not dep.startswith("gunicorn"))
+    files = {
+        "tig_esxi/__init__.py": b"",
+        "tig_esxi/cloud.py": (root / "cloud.py").read_bytes(),
+        "tig_esxi/connector.py": (root / "connector.py").read_bytes(),
+        f"{info}/METADATA": metadata.encode(),
+        f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: TIG\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    }
+    records = []
+    stream=io.BytesIO()
+    with zipfile.ZipFile(stream,"w") as z:
+        for name,data in files.items():
+            signature = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+            records.append(f"{name},sha256={signature},{len(data)}\n")
+            z.writestr(zipfile.ZipInfo(name), data)
+        records.append(f"{info}/RECORD,,\n")
+        z.writestr(zipfile.ZipInfo(f"{info}/RECORD"), "".join(records))
+    return stream.getvalue()
+
+
 def install(app,db,find_user,csrf_check):
+    package=installer(app.root_path)
+    checksum=hashlib.sha256(package).hexdigest()
+
+    @app.get("/api/connector/" + WHEEL)
+    def download_installer():
+        if not secure():
+            abort(Response("HTTPS required",status=426))
+        return send_file(io.BytesIO(package),mimetype="application/octet-stream",
+                         as_attachment=True,download_name=WHEEL)
+
     with db() as c:
         c.executescript("""
         CREATE TABLE IF NOT EXISTS private_hosts(
@@ -40,7 +81,7 @@ def install(app,db,find_user,csrf_check):
         if not user:
             abort(401)
         if not secure():
-            abort(426)
+            abort(Response("HTTPS required",status=426))
         if request.method=="POST":
             csrf_check()
         return user
@@ -85,9 +126,10 @@ def install(app,db,find_user,csrf_check):
                 if c.execute("SELECT count(*) FROM private_hosts WHERE owner=?",(uid,)).fetchone()[0]>=5:
                     abort(409)
                 code=secrets.token_urlsafe(24)
+                host_id=secrets.token_hex(16)
                 c.execute("INSERT INTO private_hosts(id,owner,label,secret,seen) VALUES(?,?,?,?,?)",
-                          (secrets.token_hex(16),uid,label.strip(),digest(code),now))
-                return {"code":code}
+                          (host_id,uid,label.strip(),digest(code),now))
+                return {"code":code,"sha256":checksum,"id":host_id,"wheel":WHEEL}
             host_id=b.get("host")
             if not isinstance(host_id,str):
                 abort(400)
@@ -142,7 +184,10 @@ def install(app,db,find_user,csrf_check):
                     abort(401)
                 key=secrets.token_urlsafe(32)
                 c.execute("UPDATE private_hosts SET paired=1,secret=?,seen=0 WHERE id=?",(digest(key),h["id"]))
-                return {"token":key,"id":h["id"]}
+                account=c.execute("SELECT username FROM users WHERE id=?",(h["owner"],)).fetchone()
+                if not account:
+                    abort(401)
+                return {"token":key,"id":h["id"],"account":account[0]}
             if action!="poll" or not h["paired"]:
                 abort(401)
             report=b.get("report")

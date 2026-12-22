@@ -78,11 +78,16 @@ def check(base):
         write(f'system,{tags} uptime=731i {t}000000000\nnet,{tags} bytes_recv=100i,bytes_sent=200i {t}000000000')
         write('\n'.join(f'{line} {t+6}000000000' for line in [
             f'cpu,{tags},cpu=cpu-total usage_idle=67.0',f'mem,{tags} used_percent=42.0',
-            f'disk,{tags} used_percent=15.0',f'net,{tags} bytes_recv=2100i,bytes_sent=4200i']),'gzip')
+            f'disk,{tags},device=C:,fstype=NTFS used_percent=15.0',
+            f'disk,{tags},device=D:,fstype=NTFS used_percent=10.0',
+            f'disk,{tags},device=E:,fstype=CDFS used_percent=100.0',
+            f'disk,{tags},device=F:,fstype=udf used_percent=100.0',
+            f'net,{tags} bytes_recv=2100i,bytes_sent=4200i']),'gzip')
         m=call('/api/metrics',params=dict(qs,device_type='external_client')).json()
         assert m['online'] and m['uptime']==731 and m['hostname']==host
         for k,v in dict(cpu=33,mem=42,disk=15).items():
             assert m['series'][k][-1][1]==v
+        assert [(d['label'], d['values'][-1][1]) for d in m['disks']] == [('C:',15), ('D:',10)]
         assert m['series']['net'] and 'other_tenant_example' not in json.dumps(m)
         call('/api/metrics',params={'device_type':'esxi_vm'},status=403)
         call('/logout','POST',data={'csrf':csrf(page)})

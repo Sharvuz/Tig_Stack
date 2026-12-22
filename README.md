@@ -296,6 +296,12 @@ WHERE $timeFilter AND "cpu" = 'cpu-total'
 GROUP BY time(1m), "host" fill(none)
 ```
 
+Với **Disk**, dùng [truy vấn theo từng ổ](grafana/disk-alert.influxql) cho truy vấn A, Reduce Last cho B và ngưỡng B > 90 cho C. Portal, dashboard và rule loại CDFS/UDF khi đọc nên vẫn giữ dữ liệu gốc. Portal vẽ riêng mỗi ổ. Grafana nhóm theo host, thiết bị và đường dẫn gắn kết. Đặt Summary cho thông báo Discord như sau.
+
+~~~text
+{{ $labels.host }} · Disk {{ $labels.device }} ({{ $labels.path }}) · {{ printf "%.1f" $values.B.Value }}%
+~~~
+
 Với **Host Down**, chọn cửa sổ truy vấn đủ dài để còn nhận diện host, ví dụ 24 giờ. Đếm heartbeat của phút hoàn chỉnh gần nhất, cảnh báo khi giá trị dưới 1. Cấu hình xử lý **No Data** và thử dừng một agent để xác nhận hành vi khi mất toàn bộ mẫu. Máy đã biến mất khỏi cửa sổ truy vấn cần được theo dõi riêng nếu muốn cảnh báo dài hạn.
 
 ```sql

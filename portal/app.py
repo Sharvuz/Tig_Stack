@@ -398,8 +398,12 @@ def metrics():
     for key, expr in expressions.items():
         if user["enable_" + key]:
             extra = ' AND "cpu"=\'cpu-total\'' if key == "cpu" else ""
+            groups = f"time({bucket}s)"
+            if key == "disk":
+                extra = ' AND "fstype" !~ /^(?i:cdfs|udf)$/'
+                groups += ', "device", "path"'
             queries[key] = (f'SELECT {expr} FROM "{key}" WHERE {where}{extra} '
-                            f'AND time > now()-10m GROUP BY time({bucket}s) fill(none)')
+                            f'AND time > now()-10m GROUP BY {groups} fill(none)')
     try:
         response = requests.get("http://influxdb:8086/query",
                                 params={"db":"telegraf","epoch":"s","q":";".join(queries.values())},
@@ -412,8 +416,22 @@ def metrics():
                   for key, result in zip(queries, results)}
     except (requests.RequestException, KeyError, ValueError, IndexError):
         abort(502)
+    disks = []
+    if "disk" in queries:
+        # Keep the per-bucket maximum for clients using the original API.
+        maxima = {}
+        for item in results[list(queries).index("disk")].get("series", []):
+            tags = item.get("tags", {})
+            device, path = tags.get("device", ""), tags.get("path", "")
+            label = device if re.fullmatch(r"[A-Za-z]:", device) else path or device or "Disk"
+            rows = item.get("values", [])
+            disks.append({"label": label, "values": rows})
+            for stamp, value in rows:
+                maxima[stamp] = max(value, maxima.get(stamp, value))
+        disks.sort(key=lambda d: d["label"])
+        series["disk"] = sorted(maxima.items())
     system = series.pop("system")
     last, uptime = system[0] if system else (None, None)
-    return {"device_type": user["device_type"], "hostname":host, "version":user["config_version"], "series":series,
+    return {"device_type": user["device_type"], "hostname":host, "version":user["config_version"], "series":series, "disks":disks,
             "last":last, "uptime":uptime, "online":bool(last and time.time()-last <= max(20,interval*3+5))}
 

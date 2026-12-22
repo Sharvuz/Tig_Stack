@@ -1,0 +1,1 @@
+SELECT max("used_percent") AS "value" FROM "disk" WHERE $timeFilter AND "fstype" !~ /^(?i:cdfs|udf)$/ GROUP BY time(1m),"host","device","path" fill(none)

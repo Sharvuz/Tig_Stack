@@ -33,7 +33,7 @@ nav a:hover{background:#e1effc}nav span{color:#526880}
 <option value="">Mọi loại · gồm lịch sử cũ</option></select></label>
 <small>10 phút gần nhất · Cập nhật mỗi 5 giây</small></div>
 <div class="grid">
-{% set names = [('cpu','CPU'),('mem','RAM'),('disk','Disk · phân vùng cao nhất'),('net','Network · nhận / gửi')] %}
+{% set names = [('cpu','CPU'),('mem','RAM'),('disk','Disk · từng ổ'),('net','Network · nhận / gửi')] %}
 {% for key,label in names %}
 <article id="{{ key }}"><div class="row"><b>{{ label }}</b><strong>—</strong></div>
 <div class="plot"><canvas></canvas></div></article>
@@ -90,21 +90,30 @@ async function copyCommand(id,button){
   catch{button.textContent=document.execCommand('copy')?'Đã chép':'Nhấn Ctrl+C'}
 }
 const charts={};
-function draw(key,rows){
+function draw(key,rows,disks=[]){
   const el=document.getElementById(key), net=key==='net';
   const value=el.querySelector('strong'),plot=el.querySelector('.plot');
   plot.hidden=!rows?.length;
   if(!rows?.length){value.textContent=rows?'Chờ dữ liệu':'Đã tắt';return}
   const fmt=n=>net?(n/1024).toFixed(1)+' KiB/s':n.toFixed(1)+'%';
   value.textContent=rows.at(-1).slice(1).map(fmt).join(' / ');
-  const datasets=(net?['Nhận','Gửi']:[key]).map((label,i)=>({
+  const disk=key==='disk';
+  if(disk){
+    value.textContent=disks.map(d=>d.label+' '+fmt(d.values.at(-1)[1])).join(' · ');
+  }
+  const colors=['#087c87','#db701e','#6855bd','#a22961','#328336'];
+  const datasets=disk?disks.map((drive,i)=>{
+    const samples=new Map(drive.values);
+    return {label:drive.label,data:rows.map(([t])=>samples.get(t)??null),
+      borderColor:colors[i%colors.length],pointRadius:0,borderWidth:2};
+  }):(net?['Nhận','Gửi']:[key]).map((label,i)=>({
     label,data:rows.map(row=>row[i+1]),borderColor:i?'#db701e':'#087c87',pointRadius:0,borderWidth:2
   }));
   const data={labels:rows.map(row=>new Date(row[0]*1000).toLocaleTimeString('vi-VN')),datasets};
   if(charts[key]){charts[key].data=data;charts[key].update();return}
   charts[key]=new Chart(el.querySelector('canvas'),{type:'line',data,options:{
     responsive:true,maintainAspectRatio:false,animation:false,interaction:{intersect:false,mode:'index'},
-    plugins:{legend:{display:net},tooltip:{callbacks:{label:ctx=>fmt(ctx.raw)}}},
+    plugins:{legend:{display:net||disk},tooltip:{callbacks:{label:ctx=>(disk?ctx.dataset.label+' ':'')+fmt(ctx.raw)}}},
     scales:{x:{ticks:{maxTicksLimit:4,maxRotation:0}},y:{min:0,max:net?undefined:100,ticks:{maxTicksLimit:4,callback:fmt}}}
   }});
 }
@@ -123,7 +132,7 @@ async function refresh(){
     const t=m.uptime;
     document.getElementById('uptime').textContent=t==null?'Uptime —':'Uptime '+Math.floor(t/86400)+' ngày '+Math.floor(t/3600)%24+' giờ '+Math.floor(t/60)%60+' phút';
     document.getElementById('last').textContent=m.last?'Ghi nhận lúc '+new Date(m.last*1000).toLocaleString('vi-VN'):'Chưa có dữ liệu';
-    for(const key of ['cpu','mem','disk','net'])draw(key,m.series[key]);
+    for(const key of ['cpu','mem','disk','net'])draw(key,m.series[key],m.disks);
   }catch{state.textContent='Lỗi cập nhật dữ liệu';state.style.color='#a43026'}
   if(current===sequence)timer=setTimeout(refresh,5000);
 }

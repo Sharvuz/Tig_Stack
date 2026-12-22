@@ -118,7 +118,32 @@ def finished(task):
     abort(504)
 
 
-def change(action, body, dc, host, conn):
+def power_vm(vm, action):
+    if vm.config.template:
+        abort(409)
+    if action == "start" and vm.runtime.powerState=="poweredOff":
+        finished(vm.PowerOnVM_Task())
+    elif action=="shutdown" and vm.runtime.powerState=="poweredOn" and vm.guest.toolsRunningStatus=="guestToolsRunning":
+        vm.ShutdownGuest()
+    else:
+        abort(409)
+    return {"ok":True}
+
+
+def change(action, body, dc, host, conn, power_ids=()):
+    if action not in ("create","delete","start","shutdown"):
+        abort(400)
+    if action in ("start","shutdown"):
+        uid=body.get("id")
+        name=body.get("name")
+        if not isinstance(uid,str) or not isinstance(name,str):
+            abort(400)
+        if uid not in power_ids and not conn.execute("SELECT 1 FROM cloud_vms WHERE uuid=? AND name=?",(uid,name)).fetchone():
+            abort(403)
+        vm=next((v for v in host.vm if v.summary.config and v.summary.config.instanceUuid==uid),None)
+        if not vm or vm.name!=name or vm.config.instanceUuid!=uid:
+            abort(409)
+        return power_vm(vm,action)
     conn.execute("BEGIN IMMEDIATE")
     name = body.get("name")
     if not isinstance(name,str) or not re.fullmatch("[A-Za-z][A-Za-z0-9_-]{2,47}",name):
@@ -159,7 +184,7 @@ def install(app, db, find_user, csrf_check):
     def cloud(action):
         if not admin(find_user("username",session.get("username"))):
             abort(403)
-        if action not in ("login","disconnect","inventory","create","delete"):
+        if action not in ("login","disconnect","inventory","create","delete","start","shutdown"):
             abort(404)
         if request.method != ("GET" if action=="inventory" else "POST"):
             abort(405)

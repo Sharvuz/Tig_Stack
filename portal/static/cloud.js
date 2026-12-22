@@ -31,9 +31,19 @@ function rows(){
   pair(unit(m.cpu,' MHz'),unit(m.cores,' vCPU'));
   pair(unit(m.memory,' MiB'),'Cấp '+unit(m.ram,' MiB'));
   cell(unit(m.disk,' GiB'));
-  if(m.managed && m.power==='poweredOff'){
-   const b=document.createElement('button');b.className='danger';b.textContent='Xóa';b.onclick=()=>openForm('delete',m);cell('').append(b);
-  }else cell(m.managed?'Cần tắt máy':'Bảo vệ');
+  const tools=cell('');
+  if(!m.managed){tools.textContent='Bảo vệ';continue}
+  function actionButton(text,handler,danger=false){
+   const b=document.createElement('button');b.className=danger?'danger':'light';b.textContent=text;b.onclick=handler;tools.append(b);
+  }
+  async function power(op){
+   if(!confirm((op==='start'?'Bật ':'Yêu cầu tắt mềm ')+m.name+'?'))return;
+   try{await api(op,{id:m.id,name:m.name});await refresh()}catch(e){el('Error').textContent=e.message}
+  }
+  if(m.power==='poweredOff'){
+   actionButton('Bật',()=>power('start'));
+   actionButton('Xóa',()=>openForm('delete',m),true);
+  }else if(m.power==='poweredOn')actionButton('Tắt mềm',()=>power('shutdown'));
  }
  if(!body.children.length){const c=body.insertRow().insertCell();c.colSpan=6;c.textContent='Không tìm thấy máy ảo.'}
 }

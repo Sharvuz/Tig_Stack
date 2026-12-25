@@ -511,13 +511,3 @@ Expected: each target prints `PASS` and `Cleanup OK` with zero `FAIL` entries.
 | Tailscale Funnel stops responding | Recreate both `portal` and `tailscale` together; verify `docker exec tig-tailscale tailscale funnel status` |
 
 ---
-
-## Authors & Academic Context
-
-Developed for **Cloud Computing — Project 20: Cloud-Based Device Management and Monitoring System**.
-
-| Name | Student ID |
-|---|---|
-| **Huỳnh Quang Vũ** | `2351010247` |
-| **Cao Văn Trường Vũ** | `2351050201` |
-| **Lương Chí Vỹ** | `2351010254` |

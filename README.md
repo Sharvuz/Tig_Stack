@@ -1,121 +1,212 @@
-# TIG Cloud · Giám sát thiết bị theo yêu cầu
+# TIG Cloud
 
-**Đề tài 20 · Điện toán đám mây**
-Xây dựng hệ thống quản lý và giám sát thiết bị trên nền tảng Cloud Computing.
+**Self-Service Multi-Tenant Device Monitoring & Outbound Private Cloud VMware ESXi Management**
 
-Người dùng tự đăng ký, đặt tên thiết bị, chọn chỉ số rồi chạy một lệnh trên Windows hoặc Ubuntu. Portal hiển thị số liệu riêng của tài khoản và cho phép thay đổi cấu hình từ xa. Quản trị viên dùng Grafana để theo dõi nhiều thiết bị, nhận cảnh báo Discord và kiểm tra tài nguyên của máy chủ VMware ESXi.
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Flask](https://img.shields.io/badge/Flask-3.1-000000?logo=flask&logoColor=white)](https://flask.palletsprojects.com/)
+[![InfluxDB](https://img.shields.io/badge/InfluxDB-1.8-22ADF6?logo=influxdb&logoColor=white)](https://www.influxdata.com/)
+[![Grafana](https://img.shields.io/badge/Grafana-OSS%2013-F46800?logo=grafana&logoColor=white)](https://grafana.com/)
+[![Telegraf](https://img.shields.io/badge/Telegraf-1.41-22ADF6?logo=influxdata&logoColor=white)](https://www.influxdata.com/time-series-platform/telegraf/)
+[![VMware ESXi](https://img.shields.io/badge/VMware%20ESXi-7.0%2B-607078?logo=vmware&logoColor=white)](https://www.vmware.com/)
+[![Docker Compose](https://img.shields.io/badge/Docker%20Compose-v2.24%2B-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
+[![Tailscale Funnel](https://img.shields.io/badge/Ingress-Tailscale%20Funnel-111111?logo=tailscale&logoColor=white)](https://tailscale.com/)
 
-[Kết nối ESXi riêng từ mạng khác](portal/CONNECTOR.md) · [Quản trị VM trên Portal và Tailscale Funnel](PRIVATE-CLOUD.md) · [Kiến trúc](#kien-truc) · [Cài đặt](#cai-dat) · [HTTPS](#https) · [Kết nối thiết bị](#agent) · [Grafana](#grafana) · [ESXi](#esxi) · [Kiểm thử](#test) · [Demo trước GVHD](#demo) · [Xử lý lỗi](#loi)
+TIG Cloud combines a lightweight **Monitoring-as-a-Service (MaaS)** portal built on the TIG stack (Telegraf, InfluxDB, Grafana) with **standalone VMware ESXi private cloud** visibility and lifecycle management. Users self-register, onboard Windows or Ubuntu hosts with a single command, adjust collection settings remotely, and monitor isolated time-series metrics. Administrators observe all devices and hypervisor health centrally in Grafana with Discord alerting, while each user can securely connect and manage **their own ESXi host across separate LANs** over an outbound-only HTTPS connector.
 
-> **Phạm vi lab** — Mỗi tài khoản quản lý một cấu hình thiết bị hiện hành. InfluxDB trong Compose tắt xác thực và công bố cổng 8086. Hãy giới hạn cổng này ở mạng quản trị trước khi thử nghiệm. Chỉ chia sẻ địa chỉ HTTPS của Portal cho người dùng bên ngoài.
+[Private Cloud Admin Guide](PRIVATE-CLOUD.md) · [Cross-LAN ESXi Connector Guide](portal/CONNECTOR.md) · [Features](#key-features) · [Architecture](#architecture--data-flow) · [Deployment](#deployment-ubuntu-server-2404) · [Onboarding](#onboarding-monitored-devices) · [ESXi Integration](#vmware-esxi-private-cloud-integration) · [Grafana & Alerts](#grafana-dashboards--discord-alerting) · [Security](#security-model--hardening-notes) · [Testing](#testing--verification) · [Troubleshooting](#troubleshooting)
 
-<a id="kien-truc"></a>
-## 1. Kiến trúc và luồng dữ liệu
+> [!WARNING]
+> **Lab Scope & Network Exposure:** The default Compose configuration disables InfluxDB HTTP authentication (`INFLUXDB_HTTP_AUTH_ENABLED=false`) and publishes ports `8086`, `3000`, and `443` on the host. Restrict InfluxDB (`8086`), Grafana (`3000`), and ESXi (`443`) to your trusted management LAN or firewall rules. Expose **only** the Portal HTTPS endpoint (via Tailscale Funnel or reverse proxy) to external users.
+
+---
+
+## Key Features
+
+- **Self-Service Multi-Tenant Portal:** Users register independent accounts, receive isolated per-account tokens, configure hostnames, device types (`external_client` / `esxi_vm`), polling intervals (`2`, `5`, `10`, or `30` s), and toggle CPU, RAM, Disk, and Network collectors from the browser.
+- **Zero-Touch Remote Configuration:** Agents poll the Portal every ~5 seconds for `config_version` updates, download generated `telegraf.conf` files, validate allowed sections, perform atomic replacement with automatic rollback on restart failure, and require no inbound SSH or WinRM access.
+- **Strict Backend Data Isolation:** All external telemetry flows through `POST /influx/write` where the Portal verifies the account token and inspects every Influx Line Protocol record (`owned_points()`) to reject spoofed `owner`, `host`, or `device_type` tags with `HTTP 403`. Dashboard queries (`GET /api/metrics`) always bind to the authenticated SQLite session.
+- **Per-Drive Disk Monitoring (Noise-Free):** Windows virtual optical drives (`CDFS` / `UDF`) always report `100%` usage. Portal APIs, Grafana dashboards, and alert queries consistently filter them out and report real partitions (`C:`, `D:`, or Linux mount points) individually.
+- **Standalone VMware ESXi Integration (No vCenter Required):**
+  - **Read-Only Collector (`esxi-collector/`):** Polls host CPU, RAM, and datastore capacity every 30 seconds via `pyVmomi` using a least-privilege read-only ESXi account and SHA-256 certificate pinning.
+  - **Admin Lab Lifecycle Control (`portal/cloud.py`):** Dual-gated (`username == "admin"` **and** `id == TIG_ADMIN_ID`) panel using ephemeral 15-minute SOAP session tickets stored in `/dev/shm`. Pre-existing VMs are strictly protected from deletion.
+- **Cross-LAN Outbound ESXi Connector (`portal/connector.py` & `portal/tenants.py`):** Each user can attach and manage their own ESXi host behind NAT without opening router ports, exposing ESXi APIs, or sending ESXi passwords to the TIG server. Includes a **one-line PowerShell / Bash installer** serving a deterministic pure-Python wheel with `#sha256=` verification and one-time 5-minute pairing codes (plus a manual ZIP fallback).
+- **Centralized Observability & Discord Alerting:** Grafana OSS dashboards track both guest OS metrics and hypervisor resources, paired with Discord webhook alerts for High CPU, High RAM, per-drive High Disk, and Host Down conditions.
+
+---
+
+## Architecture & Data Flow
+
+In the reference lab, **`Ubuntu_Server` and `TIG ESXi Lab` are peer virtual machines** running side by side on VMware Workstation (using a dedicated NAT subnet such as `VMnet8` `192.168.1.32/27` to keep static IPs stable across Wi-Fi changes). The monitored VM `TIG-Ubuntu-2404` runs inside ESXi. Separating the monitoring control plane from the hypervisor ensures visibility persists even during ESXi maintenance or outages.
 
 ```mermaid
 flowchart TB
-    User["Người dùng · Trình duyệt"]
-    Win["Windows hoặc Ubuntu bên ngoài · Telegraf"]
-    CF["Cloudflare Quick Tunnel · HTTPS"]
-    Admin["Quản trị viên"]
-    Discord["Discord"]
-    subgraph WS["VMware Workstation · Máy vật lý"]
-        subgraph Ubuntu["Ubuntu_Server · Ubuntu 24.04 · Docker"]
-            N["Nginx · 443"]
-            P["Web Portal · Flask và Gunicorn · 5000"]
-            S[("SQLite · portal.db")]
-            I[("InfluxDB 1.8 · telegraf")]
-            G["Grafana · 3000"]
-            C["Collector · pyVmomi"]
+    Browser["User Browser"]
+    ExtClient["External Windows / Ubuntu Client (Telegraf)"]
+    Admin["Administrator"]
+    Discord["Discord Alerts Webhook"]
+
+    subgraph Funnel["Public HTTPS Ingress"]
+        TS["Tailscale Funnel (Persistent .ts.net URL)"]
+    end
+
+    subgraph LANB["Remote User Network (LAN B)"]
+        RemoteESXi["User ESXi Host (e.g. 192.168.220.141)"]
+        Conn["TIG ESXi Connector (Outbound HTTPS Poll)"]
+        Conn -->|"pyVmomi :443 + SHA-256 Pin"| RemoteESXi
+    end
+
+    subgraph WS["Physical Host (VMware Workstation)"]
+        subgraph Ubuntu["Ubuntu_Server · 192.168.1.44 (Docker Compose)"]
+            Nginx["Nginx TLS (:443, Optional LAN HTTPS)"]
+            Portal["Web Portal · Flask + Gunicorn (:5000)"]
+            SQLite[("SQLite WAL · portal.db")]
+            Influx[("InfluxDB 1.8 · db=telegraf (:8086)")]
+            Grafana["Grafana OSS 13 (:3000)"]
+            Collector["ESXi Collector · pyVmomi (30s)"]
         end
-        subgraph Lab["TIG ESXi Lab · ESXi độc lập"]
-            H["vSphere Host Client và API · 443"]
-            V["TIG-Ubuntu-2404 · Telegraf"]
-            D[("TIG-VMFS-Data · VMFS6")]
-            V --- D
+
+        subgraph ESXiLab["TIG ESXi Lab · 192.168.1.54 (Standalone ESXi 7.0)"]
+            HostAPI["vSphere Host Client & API (:443)"]
+            GuestVM["TIG-Ubuntu-2404 (Telegraf · esxi_vm)"]
+            VMFS[("TIG-VMFS-Data · VMFS6")]
+            GuestVM --- VMFS
         end
     end
-    User -->|HTTPS ngoài LAN| CF
-    Win -->|HTTPS ngoài LAN| CF
-    CF -->|cloudflared| P
-    User -->|HTTPS trong LAN| N
-    N --> P
-    Win -->|Trong LAN| N
-    V -->|Cấu hình và ghi số liệu| P
-    P <--> S
-    P -->|Ghi và truy vấn theo tài khoản| I
-    Admin --> G
-    Admin --> H
-    C -->|Đọc qua API| H
-    C -->|Ghi số liệu hạ tầng| I
-    G -->|InfluxQL| I
-    G -->|Cảnh báo đã cấu hình| Discord
+
+    Browser -->|"HTTPS (External)"| TS
+    ExtClient -->|"HTTPS (External)"| TS
+    Conn -->|"Outbound HTTPS (claim / poll)"| TS
+    TS -->|"Proxy http://127.0.0.1:5000"| Portal
+
+    Browser -->|"LAN HTTPS"| Nginx
+    ExtClient -->|"LAN HTTPS"| Nginx
+    Nginx --> Portal
+
+    GuestVM -->|"Config Sync & Metric Write"| Portal
+    Portal <--> SQLite
+    Portal -->|"Validated Write & Scoped Query"| Influx
+
+    Collector -->|"Read-Only pyVmomi"| HostAPI
+    Collector -->|"esxi_host / esxi_datastore"| Influx
+    Portal -.->|"Admin SOAP Ticket (15m TTL)"| HostAPI
+
+    Admin --> Grafana
+    Admin --> HostAPI
+    Grafana -->|"InfluxQL"| Influx
+    Grafana -->|"Alert Rules (team=tig)"| Discord
 ```
 
-Trong lab, **Ubuntu_Server và TIG ESXi Lab là hai máy ảo ngang cấp trên Workstation**. Máy khách `TIG-Ubuntu-2404` mới là VM chạy bên trong ESXi. Có thể triển khai Portal, Telegraf và Grafana độc lập trước khi bổ sung ESXi.
-
-| Thành phần | Địa chỉ mẫu hoặc mạng nội bộ | Giới hạn RAM | Vai trò |
-|---|---|---:|---|
-| Portal | `http://192.168.1.44:5000` | 256 MiB | Flask, SQLite WAL, Chart.js, API và proxy ghi |
-| InfluxDB | `http://influxdb:8086` trong Docker | 512 MiB | Lưu chuỗi thời gian |
-| Grafana | `http://192.168.1.44:3000` | 512 MiB | Dashboard và cảnh báo của quản trị viên |
-| Nginx | `https://192.168.1.44` | 48 MiB | HTTPS nội bộ, tùy chọn |
-| cloudflared | `https://*.trycloudflare.com` | 128 MiB | Truy cập Portal từ Internet, tùy chọn |
-| ESXi collector | `tig-cloud_default` | 96 MiB | Đọc số liệu từ `https://192.168.1.54`, tùy chọn |
-
-### Từ nút Lưu đến biểu đồ
+### Remote Config Sync & Telemetry Sequence
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant P as Portal
-    participant A as Bộ đồng bộ trên máy khách
-    participant T as Telegraf
-    participant I as InfluxDB
-    U->>P: POST /api/settings với phiên đăng nhập
-    P->>P: Lưu SQLite và tăng config_version
-    loop Khoảng 5 giây một lần
-        A->>P: GET /api/agent/version với token
-        P-->>A: version và hostname
-        opt Phiên bản thay đổi
-            A->>P: GET /api/agent/config với token và base
-            P-->>A: telegraf.conf
-            A->>T: Cập nhật cấu hình và khởi động lại
+    actor U as User
+    participant P as TIG Portal (Flask)
+    participant A as Sync Worker (5s Loop)
+    participant T as Telegraf Service
+    participant I as InfluxDB 1.8
+
+    U->>P: POST /api/settings (authenticated + CSRF)
+    P->>P: Persist to SQLite WAL & increment config_version
+    loop Every 5 seconds
+        A->>P: GET /api/agent/version?token=...
+        P-->>A: version & hostname
+        opt Version changed
+            A->>P: GET /api/agent/config?token=...&base=...
+            P-->>A: Generated telegraf.conf
+            A->>A: Validate allowed sections & save rollback.conf
+            A->>T: Atomic replace & restart (rollback on failure)
         end
     end
-    T->>P: POST /influx/write?db=telegraf
-    P->>I: Kiểm tra token và nhãn rồi chuyển tiếp
-    U->>P: GET /api/metrics
-    P->>I: Lọc theo owner và host của phiên
-    I-->>P: Các chuỗi số liệu
-    P-->>U: Trạng thái, uptime và biểu đồ
+    T->>P: POST /influx/write?db=telegraf (Basic Auth + optional gzip)
+    P->>P: Verify token & owned_points() tags
+    P->>I: Forward validated Line Protocol
+    U->>P: GET /api/metrics (session-bound)
+    P->>I: Query filtered by owner & host from SQLite
+    I-->>P: Time-series results
+    P-->>U: Online status, uptime & Chart.js series
 ```
 
-- **Tự phục vụ** — Người dùng thay đổi chu kỳ và plugin trên web. Agent định kỳ kiểm tra phiên bản. Thời gian thấy điểm mới còn phụ thuộc lúc Telegraf thu thập, gửi dữ liệu và trình duyệt làm mới.
-- **Cô lập tài khoản** — [Portal](portal/app.py) lấy `owner` và `host` từ tài khoản đang đăng nhập. Nếu yêu cầu có `device_type` khác cấu hình, API trả `403`. Grafana có quyền xem tập trung nên dành cho quản trị viên.
-- **Phân loại nguồn** — `esxi_vm` dành cho VM trong ESXi, `external_client` dành cho thiết bị bên ngoài. Đây là nhãn người dùng khai báo. Dùng Host Client để chứng minh vị trí thực tế của VM.
-- **Một địa chỉ cho agent** — [Dashboard](portal/templates/dashboard.html) lấy `window.location.origin` gồm giao thức, tên máy và cổng. Script dùng địa chỉ đó cho `/api/agent/*` và đầu ra `/influx`. Proxy hỗ trợ `ping` và `write`, kiểm tra Basic Auth với tên `telegraf` và token làm mật khẩu. Cấu hình sinh ra dùng `content_encoding = "identity"`. Proxy cũng xử lý gzip và giữ header khi chuyển tiếp.
+### Services & Resource Limits
 
-<a id="cai-dat"></a>
-## 2. Triển khai trên Ubuntu Server 24.04
+| Container | Image / Stack | Port / Network | Memory Limit | Persistent Volume / Role |
+|---|---|---|---:|---|
+| `monitoring-portal` | Python 3.11-slim, Flask 3.1, Gunicorn (`2w × 4t`), `pyvmomi` | `5000:5000` | `256 MiB` | `portal_data` (`/app/data/portal.db`, SQLite WAL), API, UI, `/influx` proxy |
+| `influxdb` | `influxdb:1.8` (`telegraf` DB) | `8086:8086` (LAN) | `512 MiB` | `tig-cloud_influxdb_data` (external) — time-series storage |
+| `grafana` | `grafana/grafana-oss:latest` (v13.x) | `3000:3000` (LAN) | `512 MiB` | `tig-cloud_grafana_data` (external) — dashboards & Discord alerting |
+| `tig-portal-https` | `nginx:alpine` (TLS 1.2 / 1.3) | `443:443` (LAN) | `48 MiB` | `./tls` (read-only) — optional LAN HTTPS preserving `Content-Encoding` |
+| `tig-tailscale` | `tailscale/tailscale:stable` (`TS_USERSPACE=true`) | `network_mode: service:portal` | Shared NS | `tig_tailscale_data` (external) — persistent public HTTPS Funnel URL |
+| `tig-esxi-esxi-collector-1` | Python + `pyvmomi` (30s interval) | `tig-cloud_default` | `96 MiB` | Optional read-only ESXi host & datastore metrics collector |
 
-### 2.1. Chuẩn bị
+> **Note:** `tig-portal-tunnel` (Cloudflare Quick Tunnel via `start-https-tunnel.sh`) is also included as an optional temporary HTTPS ingress for ad-hoc testing. For persistent agent endpoints, use **Tailscale Funnel** (`docker-compose.funnel.yml`).
 
-Dùng máy Ubuntu có Internet để tải gói và image, đồng bộ thời gian, có Git, Docker Engine và Docker Compose v2. Các lệnh Docker bên dưới giả định tài khoản có quyền thao tác với Docker. Nếu máy mới chưa có Docker, có thể dùng bộ gói Ubuntu sau.
+---
+
+## Repository Structure
+
+```text
+Tig_Stack/
+├── docker-compose.yml            # Core stack: InfluxDB, Grafana, Portal, Nginx
+├── docker-compose.funnel.yml     # Persistent Tailscale Funnel sidecar overlay
+├── nginx-portal.conf             # LAN HTTPS reverse proxy config (TLS 1.2/1.3)
+├── setup-https.sh                # Local CA + self-signed LAN TLS generator
+├── start-https-tunnel.sh         # Optional temporary Cloudflare Quick Tunnel helper
+├── check-external.py             # Live E2E verification & automatic cleanup script
+├── PRIVATE-CLOUD.md              # Admin ESXi lab management & Funnel operations guide
+├── portal/
+│   ├── Dockerfile
+│   ├── requirements.txt          # Flask, requests, gunicorn, pyvmomi, six
+│   ├── app.py                    # Auth, settings, agent endpoints, /influx proxy, /api/metrics
+│   ├── cloud.py                  # Admin standalone ESXi SOAP session & VM lifecycle API
+│   ├── tenants.py                # Multi-tenant private_hosts API, wheel builder & pairing
+│   ├── connector.py              # Outbound-only cross-LAN ESXi Connector CLI
+│   ├── CONNECTOR.md              # End-user guide for one-line & manual ZIP pairing
+│   ├── static/
+│   │   ├── chart.js              # Bundled Chart.js for lightweight offline rendering
+│   │   ├── cloud.css             # Shared responsive Portal styling
+│   │   ├── cloud.js              # Admin ESXi VM control frontend
+│   │   ├── hosts.js              # User "My ESXi" dashboard frontend
+│   │   └── quick.js              # One-line PowerShell / Bash connector command builder
+│   └── templates/
+│       ├── auth.html             # Login / registration view
+│       ├── dashboard.html        # Self-service telemetry & agent onboarding UI
+│       ├── cloud.html            # Admin ESXi lab panel partial
+│       ├── spaces.html           # User ESXi pairing & remote VM management partial
+│       ├── agent.ps1             # Windows Telegraf installer + C# TigSync.exe worker
+│       └── agent.sh              # Ubuntu Telegraf installer + systemd 5s timer
+├── esxi-collector/
+│   ├── Dockerfile
+│   ├── compose.yaml              # Standalone collector Compose file (external net)
+│   ├── esxi_host.py              # Read-only pyVmomi poller (esxi_host, esxi_datastore)
+│   └── requirements.txt
+├── grafana/
+│   ├── grafana-esxi.json         # Device monitoring dashboard (windows-client-tig-stack)
+│   ├── esxi-host.json            # Hypervisor dashboard (TIG · ESXi Host)
+│   └── disk-alert.influxql       # Per-partition alert query excluding CDFS/UDF
+└── tests/
+    ├── cloud_smoke.py            # Admin ESXi auth, CSRF, SOAP & VM deletion guard tests
+    ├── host_smoke.py             # Multi-tenant connector isolation & power allowlist tests
+    └── quick_pair.py             # Wheel SHA-256, auto-pairing, expiry & replay tests
+```
+
+---
+
+## Deployment (Ubuntu Server 24.04)
+
+### 1. Prerequisites
+
+Ensure the Docker host has Internet access, synchronized system time (NTP), Git, Docker Engine, and Docker Compose **v2.24+** (required for optional `env_file` support in `docker-compose.yml`).
 
 ```bash
 sudo apt update
 sudo apt install -y git curl openssl python3 python3-requests docker.io docker-compose-v2
 sudo systemctl enable --now docker
 docker compose version
-docker ps
 ```
 
-Nếu `docker ps` báo thiếu quyền, dùng tài khoản quản trị Docker được cấp quyền trên máy. Nếu đã cài Docker từ kho khác, giữ nguyên bộ Docker đang dùng.
+### 2. Fresh Installation vs. Existing Deployment
 
-### 2.2. Chọn đúng trường hợp triển khai
-
-**Máy mới hoàn toàn** — Tên thư mục `tig-cloud` giúp Compose tạo đúng tên mạng cho collector. [Compose](docker-compose.yml) khai báo hai volume ngoài nên cần tạo trước lần chạy đầu.
+**Fresh server:** Naming the directory `tig-cloud` aligns the default Docker network (`tig-cloud_default`) with `esxi-collector/compose.yaml`. Create the declared external volumes before first startup:
 
 ```bash
 git clone https://github.com/Sharvuz/Tig_Stack.git "$HOME/tig-cloud"
@@ -124,7 +215,7 @@ docker volume create tig-cloud_influxdb_data
 docker volume create tig-cloud_grafana_data
 ```
 
-**Máy đã chạy TIG** — Kiểm tra trước khi cập nhật. Sao lưu cấu hình, SQLite và dữ liệu InfluxDB/Grafana bằng quy trình sao lưu hiện có. Giữ nguyên thư mục đang chạy và kiểm tra cả volume Portal.
+**Existing server (preserve all data):** Inspect running containers, volume bindings, and the Compose project name before making any changes. Back up `portal.db`, InfluxDB, Grafana, and `.env` files first.
 
 ```bash
 cd "$HOME/tig-cloud"
@@ -133,14 +224,16 @@ docker compose ps
 docker volume ls
 docker inspect influxdb grafana monitoring-portal \
   --format '{{.Name}} {{range .Mounts}}{{.Name}} -> {{.Destination}} {{end}}'
-docker inspect monitoring-portal --format '{{index .Config.Labels "com.docker.compose.project"}}'
+docker inspect monitoring-portal \
+  --format '{{index .Config.Labels "com.docker.compose.project"}}'
 ```
 
-Giữ đúng tên project cũ để dùng lại `portal_data`. Nếu tên volume thực tế khác mặc định, điền tên đã kiểm tra vào `.env`. Nếu thiếu volume dự kiến, dừng để xác minh. Tạo một volume trống có thể khiến đồ thị và tài khoản cũ biến mất khỏi giao diện. Tránh `docker compose down -v` và các lệnh dọn volume.
+> [!CAUTION]
+> **Never** run `docker compose down -v`, `docker volume prune`, or `docker system prune --volumes` on an active host. Creating an empty replacement volume will hide existing accounts, dashboards, time-series history, and Tailscale Funnel identity.
 
-### 2.3. Cấu hình và khởi động
+### 3. Environment Configuration
 
-Ví dụ `~/tig-cloud/.env` cho lab. Chỉnh từng giá trị trong tệp hiện có, giữ các thiết lập khác. Hai URL phục vụ nút quản trị trên Portal.
+Create `~/tig-cloud/.env` (adjust URLs to match your LAN):
 
 ```dotenv
 COMPOSE_PROJECT_NAME=tig-cloud
@@ -150,72 +243,82 @@ GRAFANA_URL=http://192.168.1.44:3000
 ESXI_URL=https://192.168.1.54
 ```
 
-Khởi động ba dịch vụ chính trước khi tạo chứng chỉ Nginx.
+*(Optional — required only for the Admin ESXi Lab panel)* Create `~/tig-cloud/private-cloud.env` with strict permissions (`chmod 600 private-cloud.env`, never commit to Git):
+
+```dotenv
+TIG_ADMIN_ID=<verified-sqlite-user-id>
+TIG_HOST_SHA256=<64-lowercase-hex-esxi-cert-sha256>
+TIG_FUNNEL_HOST=<your-funnel-hostname.ts.net>
+```
+
+See [PRIVATE-CLOUD.md](PRIVATE-CLOUD.md) for full configuration details.
+
+### 4. Start Services & Verify Health
 
 ```bash
 cd "$HOME/tig-cloud"
 docker compose config --quiet
 docker compose up -d --build influxdb grafana portal
 docker compose ps
-docker compose logs --tail=30 portal
-curl -fsS --retry 5 --retry-connrefused -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5000/login
-curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5000/influx/ping
+curl -fsS --retry 5 --retry-connrefused -o /dev/null -w 'Portal /login: %{http_code}\n' http://127.0.0.1:5000/login
+curl -fsS -o /dev/null -w 'Proxy /influx/ping: %{http_code}\n' http://127.0.0.1:5000/influx/ping
 curl -fsS http://127.0.0.1:3000/api/health
 docker exec influxdb influx -execute 'SHOW DATABASES'
 ```
 
-Kỳ vọng `/login` trả `200`, `/influx/ping` trả `204`, Grafana báo database `ok` và InfluxDB có `telegraf`. Nếu cài mới thiếu database sau khi InfluxDB sẵn sàng, chạy `docker exec influxdb influx -execute 'CREATE DATABASE telegraf'`. Với hệ thống cũ, hãy xác nhận lại volume trước.
+Expected output: `/login` returns `200`, `/influx/ping` returns `204`, Grafana reports `"database": "ok"`, and InfluxDB lists `telegraf`.
 
-Nếu chỉ cập nhật mã Portal sau khi đã đối chiếu bản mới, dùng `docker compose up -d --build --no-deps portal`. Tài khoản và cấu hình lưu tại `/app/data/portal.db` trong volume Portal.
+When updating **only** the Portal application code on an existing deployment:
 
-<a id="https"></a>
-## 3. Chọn địa chỉ truy cập
+```bash
+docker compose up -d --build --no-deps portal
+```
 
-| Tình huống | Cách dùng |
+### 5. Choose Your HTTPS Access Mode
+
+| Scenario | Setup |
 |---|---|
-| Kiểm tra nhanh trong LAN cô lập | Mở `http://192.168.1.44:5000/login`. HTTP truyền thông tin đăng nhập và token ở dạng không mã hóa. |
-| LAN có HTTPS | Chạy [setup-https.sh](setup-https.sh) và cài CA công khai trên thiết bị khách. |
-| Người thử nghiệm ngoài LAN | Chạy [start-https-tunnel.sh](start-https-tunnel.sh), chỉ gửi URL HTTPS mà script in ra. |
+| **Persistent public HTTPS (Recommended)** | Add `-f docker-compose.funnel.yml` with an existing `tig_tailscale_data` volume (see below). |
+| **LAN HTTPS (Self-signed CA)** | Update host IP in `setup-https.sh`, `nginx-portal.conf`, and `check-external.py`, then run `bash setup-https.sh`. Trust **only** `.local-ca/ca.crt` on client machines. |
+| **Temporary public HTTPS (Ad-hoc demo)** | Run `bash start-https-tunnel.sh` to spin up `tig-portal-tunnel` (`*.trycloudflare.com`). Note: URL changes when restarted. |
 
-**HTTPS nội bộ** — Thay IP mẫu trong [script tạo chứng chỉ](setup-https.sh), [Nginx](nginx-portal.conf) và [bài kiểm thử](check-external.py) trước lần tạo chứng chỉ đầu tiên nếu máy chủ dùng địa chỉ khác.
+With **Tailscale Funnel** (reusing an existing `tig_tailscale_data` volume):
 
 ```bash
 cd "$HOME/tig-cloud"
-bash setup-https.sh
-curl --cacert .local-ca/ca.crt -I https://192.168.1.44/login
+docker compose -f docker-compose.yml -f docker-compose.funnel.yml config -q
+docker compose -f docker-compose.yml -f docker-compose.funnel.yml up -d portal tailscale
+docker exec tig-tailscale tailscale funnel status
 ```
 
-Xác minh nguồn CA rồi nhập **chỉ** `.local-ca/ca.crt` vào kho chứng chỉ tin cậy cấp máy của Windows hoặc Ubuntu. Trên Ubuntu, đặt tệp có đuôi `.crt` trong `/usr/local/share/ca-certificates/` rồi chạy `sudo update-ca-certificates`. Giữ kín khóa riêng trong `.local-ca` và `tls`.
-
-**HTTPS công khai tạm thời** — Với Portal đang chạy, dùng lệnh sau trên máy Docker.
+Because `tig-tailscale` shares `monitoring-portal`'s network namespace (`network_mode: service:portal`), always recreate both services together when replacing the Portal container so the Funnel route stays attached. To restore the Funnel rule if needed:
 
 ```bash
-cd "$HOME/tig-cloud"
-bash start-https-tunnel.sh
+docker exec tig-tailscale tailscale funnel --bg http://127.0.0.1:5000
 ```
 
-Script tạo hoặc dùng lại container `tig-portal-tunnel`, trỏ đến `http://portal:5000` và thử trang đăng nhập. Chạy lại script để lấy URL hiện hành. Dừng chia sẻ bằng `docker stop tig-portal-tunnel`. Khi URL thay đổi, mở địa chỉ mới và chạy lại lệnh kết nối trên những máy dùng URL cũ. Đổi chỉ số hoặc chu kỳ trên cùng địa chỉ thì agent tự đồng bộ.
+---
 
-<a id="agent"></a>
-## 4. Hướng dẫn người dùng mới
+## Onboarding Monitored Devices
 
-1. Trên chính thiết bị cần giám sát, mở Portal bằng địa chỉ mà máy có thể tiếp tục truy cập sau khi khởi động lại.
-2. Chọn **Đăng ký**. Dùng tên dài 1–48 ký tự, bắt đầu bằng chữ thường hoặc số, có thể thêm `-` và `_`. Mật khẩu dài 8–256 ký tự.
-3. Đặt hostname dễ phân biệt, ví dụ `laptop-windows-client` hoặc `tig-esxi-ubuntu`. Chọn loại thiết bị và các chỉ số, bấm **Lưu cấu hình**.
-4. Chọn **Windows** hoặc **Linux (Bash)**, bấm **Sao chép**, kiểm tra nguồn script và chạy đúng một dòng lệnh trên thiết bị. Sao lưu cấu hình Telegraf hiện có trước khi cho Portal quản lý máy.
-5. Quay lại Portal, chờ trạng thái **Online** và các điểm đầu tiên. Network cần ít nhất hai mẫu để tính tốc độ thay đổi bộ đếm.
+1. Open the Portal via the exact HTTPS address that the client machine will continue to reach (the dashboard dynamically derives URLs from `window.location.origin` — no hardcoded IPs).
+2. Click **Register** (`username`: 1–48 ASCII chars `[a-z0-9][a-z0-9_-]*`; `password`: 8–256 chars).
+3. Set a unique **hostname**, choose the **device type** (`external_client` or `esxi_vm`), select collection interval and enabled metrics, then click **Save Configuration**.
+4. Switch to the **Windows** or **Linux (Bash)** tab, copy the generated one-line install command, and run it on the target device.
+5. Wait for the status badge on the Portal to switch to **Online** (Network throughput requires at least two samples to compute derivatives).
 
-| Thiết lập | Giá trị |
+| Setting | Valid Values / Default |
 |---|---|
-| Hostname | Mặc định `<username>-pc`, tối đa 63 ký tự, bắt đầu bằng chữ hoặc số, cho phép thêm `. - _` |
-| Chu kỳ thu thập | 2, 5, 10 hoặc 30 giây, mặc định 5 |
-| CPU, RAM, Disk | Mặc định bật, có thể tắt độc lập |
-| Network | Mặc định tắt, cần bật để demo bốn biểu đồ |
-| System | Luôn thu thập uptime để nhận biết trạng thái |
+| `hostname` | Default `<username>-pc`; 1–63 chars (`[a-zA-Z0-9][a-zA-Z0-9._-]*`), unique across accounts |
+| `interval_sec` | `2`, `5` (default), `10`, or `30` seconds |
+| `cpu`, `mem`, `disk` | Enabled by default; toggleable independently (`cpu` uses `totalcpu = true`) |
+| `net` | Disabled by default; enable to plot RX/TX throughput (`non_negative_derivative`) |
+| `system` | Always enabled (provides heartbeat `uptime` for Online/Offline detection) |
+| Offline threshold | `max(20, 3 × interval_sec + 5)` seconds since last `uptime` sample |
 
-### Windows
+### Verify Agent Status
 
-Mở **Windows PowerShell bằng Run as administrator**. [Script Windows](portal/templates/agent.ps1) dùng thư mục `C:\Program Files\InfluxData\telegraf`, tải và kiểm tra checksum gói Telegraf nếu thiếu, thiết lập dịch vụ và tác vụ `TIG Portal Sync`. Nếu dịch vụ cũ dùng đường dẫn cấu hình khác, script sẽ dừng để tránh xung đột.
+**Windows** (run installer in *PowerShell as Administrator*; `agent.ps1` verifies the Telegraf `1.41.0` SHA-256 checksum, locks `TIG` ACLs via `icacls`, compiles `TigSync.exe`, and registers the `TIG Portal Sync` scheduled task):
 
 ```powershell
 Get-Service -Name telegraf
@@ -223,129 +326,41 @@ Get-ScheduledTask -TaskName 'TIG Portal Sync' | Select-Object TaskName, State
 Get-Item "$env:ProgramFiles\InfluxData\telegraf\telegraf.conf" | Select-Object LastWriteTime
 ```
 
-### Ubuntu Server trên ESXi hoặc máy bên ngoài
-
-Dùng Ubuntu có `systemd`, `curl`, `sudo` và quyền tải gói. [Script Bash](portal/templates/agent.sh) cài Telegraf khi cần và tạo timer đồng bộ. Nếu máy chưa có curl, chạy `sudo apt install -y curl` trước khi dán lệnh từ Portal.
+**Ubuntu / Linux** (`agent.sh` verifies the official InfluxData GPG fingerprint `24C975CBA61A024EE1B631787C3D57159FC2F927`, sets `0700`/`0640` permissions, and activates `tig-telegraf-update.timer`):
 
 ```bash
 systemctl is-active telegraf tig-telegraf-update.timer
 systemctl list-timers tig-telegraf-update.timer
 sudo journalctl -u tig-telegraf-update.service -u telegraf -n 20 --no-pager
-sudo stat /etc/telegraf/telegraf.conf
 ```
 
-### Kiểm tra đồng bộ
+> [!IMPORTANT]
+> Generated one-line commands, script download URLs, and `telegraf.conf` files contain your account's private bearer token. Avoid displaying them unredacted during live demos, screenshots, chat messages, or public logs.
 
-Đổi chu kỳ từ 5 sang 2 giây, tắt RAM và lưu. Kiểm tra thời điểm sửa tệp trên máy khách sau khoảng 5 giây. Biểu đồ RAM hiện **Đã tắt**. Bật lại để nhận mẫu mới. Dữ liệu lịch sử vẫn tồn tại. Nếu đổi hostname, Portal chuyển sang truy vấn tên mới.
+---
 
-Trình duyệt làm mới khoảng 5 giây một lần. Ngưỡng Offline tính từ mẫu uptime cuối theo `max(20, 3 × interval_sec + 5)` giây. Với chu kỳ 5 giây, ngưỡng là 20 giây. Với chu kỳ 30 giây, ngưỡng là 95 giây.
+## VMware ESXi Private Cloud Integration
 
-> Lệnh cài đặt, URL tải script và tệp cấu hình chứa token riêng. Chỉ chạy script từ Portal tin cậy. Tránh chiếu lệnh nguyên văn khi bảo vệ, gửi qua nhóm chat hoặc đăng log chưa che thông tin xác thực.
+TIG Cloud cleanly separates **host telemetry**, **admin lab management**, and **per-user cross-LAN ESXi management** — all operating against standalone ESXi without requiring vCenter.
 
-<a id="grafana"></a>
-## 5. Grafana cho quản trị viên
+### 1. Read-Only Host & Datastore Collector (`esxi-collector/`)
 
-### 5.1. Nguồn dữ liệu và dashboard
-
-Mở `http://192.168.1.44:3000`. Với volume mới, đăng nhập `admin` / `admin` rồi đổi mật khẩu ngay. Với volume cũ, dùng tài khoản hiện có. Kiểm tra **Connections → Data sources** trước khi tạo nguồn mới.
-
-Hai dashboard tham chiếu UID `dg7yome7y6i9sf`. Nếu chưa có nguồn dữ liệu, chạy trên Ubuntu_Server và nhập mật khẩu Grafana khi curl hỏi.
-
-```bash
-curl -fsS -u admin -H 'Content-Type: application/json' \
-  http://127.0.0.1:3000/api/datasources \
-  --data '{"name":"TIG InfluxDB","uid":"dg7yome7y6i9sf","type":"influxdb","access":"proxy","url":"http://influxdb:8086","jsonData":{"dbName":"telegraf","version":"InfluxQL","httpMode":"POST"}}'
-```
-
-Kiểm tra **InfluxQL**, database `telegraf`, URL `http://influxdb:8086` rồi **Save & test**. Trong container Grafana, `localhost` trỏ về chính Grafana. Nếu đã có nguồn đúng với UID khác, thay UID trong bản sao của hai tệp JSON trước khi nhập.
-
-Trong **Dashboards → New → Import**, tải từng tệp cần dùng. Kiểm tra UID dashboard trước khi ghi đè phiên bản đã tùy chỉnh.
-
-| Tệp | Màn hình | Cách kiểm tra |
-|---|---|---|
-| [grafana-esxi.json](grafana/grafana-esxi.json) | `windows-client-tig-stack` | Chọn `device_type` rồi `host`, xem CPU, Network, Disk và RAM của Windows hoặc Linux |
-| [esxi-host.json](grafana/esxi-host.json) | `TIG · ESXi Host` | Xem CPU, RAM, tỷ lệ sử dụng và dung lượng còn trống của datastore sau khi chạy collector |
-
-Chọn **Last 5 minutes**, refresh **5s**. Tên máy nên duy nhất trong lab để bộ lọc Grafana phân biệt được thiết bị của các tài khoản. Kiểm tra nhãn và độ mới của dữ liệu tại Ubuntu_Server.
-
-```bash
-docker exec influxdb influx -database telegraf -execute 'SHOW TAG VALUES WITH KEY = "host"'
-docker exec influxdb influx -database telegraf -execute 'SHOW TAG VALUES WITH KEY = "device_type"'
-docker exec influxdb influx -database telegraf -precision rfc3339 \
-  -execute 'SELECT last("uptime") FROM "system" WHERE time > now() - 5m GROUP BY "owner","host","device_type"'
-```
-
-Danh sách tag có thể chứa máy đã ngừng gửi dữ liệu. Dùng dấu thời gian của `uptime` để xác nhận máy đang hoạt động.
-
-### 5.2. Cảnh báo Discord
-
-Các tệp JSON trong repo chỉ chứa dashboard. Khi triển khai mới, tạo riêng **Alerting → Contact points → Discord**, nhập webhook trong Grafana, lưu và kiểm tra kênh nhận. Tạo notification policy khớp nhãn `team=tig` và gắn nhãn này vào các rule. Giữ webhook ngoài Git.
-
-Ví dụ ngưỡng cho buổi demo, đánh giá mỗi phút. Dùng truy vấn từng host, **Reduce → Last** rồi **Threshold**, đặt thời gian chờ 1 phút cho ba cảnh báo tài nguyên. Tránh dùng biến dashboard trong rule.
-
-| Rule | Biểu thức InfluxQL trong SELECT | Measurement | Điều kiện |
-|---|---|---|---|
-| CPU cao | `100 - mean("usage_idle")` | `cpu`, thêm `AND "cpu" = 'cpu-total'` | > 85% |
-| RAM cao | `mean("used_percent")` | `mem` | > 90% |
-| Disk cao | `max("used_percent")` | `disk` | > 90% |
-
-```sql
-SELECT 100 - mean("usage_idle") AS "value"
-FROM "cpu"
-WHERE $timeFilter AND "cpu" = 'cpu-total'
-GROUP BY time(1m), "host" fill(none)
-```
-
-Với **Disk**, dùng [truy vấn theo từng ổ](grafana/disk-alert.influxql) cho truy vấn A, Reduce Last cho B và ngưỡng B > 90 cho C. Portal, dashboard và rule loại CDFS/UDF khi đọc nên vẫn giữ dữ liệu gốc. Portal vẽ riêng mỗi ổ. Grafana nhóm theo host, thiết bị và đường dẫn gắn kết. Đặt Summary cho thông báo Discord như sau.
-
-~~~text
-{{ $labels.host }} · Disk {{ $labels.device }} ({{ $labels.path }}) · {{ printf "%.1f" $values.B.Value }}%
-~~~
-
-Với **Host Down**, chọn cửa sổ truy vấn đủ dài để còn nhận diện host, ví dụ 24 giờ. Đếm heartbeat của phút hoàn chỉnh gần nhất, cảnh báo khi giá trị dưới 1. Cấu hình xử lý **No Data** và thử dừng một agent để xác nhận hành vi khi mất toàn bộ mẫu. Máy đã biến mất khỏi cửa sổ truy vấn cần được theo dõi riêng nếu muốn cảnh báo dài hạn.
-
-```sql
-SELECT count("uptime") AS "value" FROM "system"
-WHERE $timeFilter GROUP BY time(1m), "host" fill(0)
-ORDER BY time DESC LIMIT 1 OFFSET 1
-```
-
-<a id="esxi"></a>
-## 6. Giám sát hạ tầng ESXi độc lập
-
-### 6.1. Mô hình tham chiếu
-
-- Workstation bật ảo hóa lồng nhau cho **TIG ESXi Lab**. Lab dùng ESXi 7.0 U3f, 4 vCPU, 5 GiB RAM và hai ổ ảo 40 GiB. Đây là cấu hình minh họa của lab.
-- Ổ hệ thống chứa ESXi. Datastore **TIG-VMFS-Data** dùng VMFS6 trên ổ dữ liệu riêng. Nếu datastore đã có, chọn lại khi tạo VM. Chỉ khởi tạo VMFS trên ổ trống đã xác minh vì thao tác định dạng sẽ xóa dữ liệu.
-- Trong Host Client, tạo VM **TIG-Ubuntu-2404** trên datastore, ví dụ 2 vCPU, 2560 MiB RAM, đĩa thin 18 GiB, nối **VM Network** qua `vSwitch0`. Cài Ubuntu Server 24.04, kiểm tra `ip -br a` và khả năng truy cập Portal.
-- Thực hiện [bước kết nối](#agent) bên trong VM với `device_type=esxi_vm`. Số liệu của hệ điều hành khách và số liệu tổng của hypervisor được thu thập riêng.
-
-### 6.2. Collector chỉ đọc
-
-Trong Host Client, tạo user cục bộ `tig_monitor`, gán vai trò **Read-only** tại host và cho phép kế thừa xuống đối tượng con. Kiểm tra user nhìn thấy datastore. Collector dùng [pyVmomi](esxi-collector/esxi_host.py) kết nối trực tiếp ESXi qua HTTPS, không cần vCenter.
-
-Từ Ubuntu_Server, lấy dấu vân tay SHA-256 của chứng chỉ và đối chiếu qua kênh quản trị tin cậy trước khi sử dụng.
+Create a local ESXi user (e.g., `tig_monitor`) with the **Read-only** role propagated to child objects, retrieve and verify the host certificate SHA-256 fingerprint, then create `esxi-collector/.env` (`chmod 600`):
 
 ```bash
 openssl s_client -connect 192.168.1.54:443 </dev/null 2>/dev/null |
   openssl x509 -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':'
-cd "$HOME/tig-cloud/esxi-collector"
-docker network inspect tig-cloud_default --format '{{.Name}}'
-umask 077
-touch .env
-chmod 600 .env
-nano .env
 ```
-
-Nội dung mẫu của `esxi-collector/.env`, thay hai giá trị trong dấu ngoặc nhọn trước khi chạy.
 
 ```dotenv
 ESXI_HOST=192.168.1.54
 ESXI_PORT=443
 ESXI_USER=tig_monitor
-ESXI_PASS='<mat-khau-tai-khoan-chi-doc>'
-ESXI_THUMBPRINT=<64-ky-tu-hex-khong-co-dau-hai-cham>
+ESXI_PASS='<read-only-password>'
+ESXI_THUMBPRINT=<64-hex-chars-without-colons>
 ```
+
+Launch the collector and confirm samples after one 30-second cycle:
 
 ```bash
 cd "$HOME/tig-cloud/esxi-collector"
@@ -357,76 +372,152 @@ docker exec influxdb influx -database telegraf -precision rfc3339 \
   -execute 'SELECT "datastore","used_percent","free_bytes","capacity_bytes" FROM "esxi_datastore" ORDER BY time DESC LIMIT 3'
 ```
 
-Collector lấy mẫu khoảng 30 giây một lần. Chờ ít nhất một chu kỳ, chạy lại hai truy vấn và đối chiếu dashboard **TIG · ESXi Host** với Host Client. Nếu tên project chính khác, sửa tên mạng ngoài trong [compose.yaml](esxi-collector/compose.yaml) cho khớp. Đổi `ESXI_URL` ở Portal chỉ thay nút điều hướng, địa chỉ thu thập nằm trong `ESXI_HOST`.
+### 2. Admin Lab VM Management (`portal/cloud.py`)
 
-<a id="test"></a>
-## 7. Kiểm thử và tiêu chí nghiệm thu
+When `private-cloud.env` is configured, only the account matching **both** `username == "admin"` and `id == TIG_ADMIN_ID` sees the **Virtual Machine Infrastructure** panel. It authenticates directly against ESXi using `pyVmomi` with certificate pinning, stores only the `vmware_soap_session` cookie (`si._stub.GetSessionId()`) in `/dev/shm` for 15 minutes (never storing ESXi passwords), and enforces strict lifecycle guards:
+- New VMs are blank `ubuntu64Guest` shells (`efi`, `LsiLogicSAS`, thin disk on `TIG-VMFS-Data`, `VMXNET3` on `VM Network`).
+- Graceful shutdown requires VMware Tools (no forced power-off action).
+- Deletion is permitted **only** for VMs registered in `cloud_vms`, matching UUID & name, powered off, snapshot-free, non-template, and backed by a single disk inside `[TIG-VMFS-Data] <name>/`.
 
-### Test tự động trên Ubuntu_Server
+### 3. Cross-LAN User ESXi Connector (`portal/connector.py` & `portal/tenants.py`)
 
-Chạy [check-external.py](check-external.py) từ thư mục dự án, trên đúng máy chứa Portal và InfluxDB. Script cần Python, `requests`, Bash, quyền Docker và truy cập `127.0.0.1:8086`. Chỉ truyền URL trỏ về chính hệ thống này vì phần dọn dữ liệu thao tác trên máy cục bộ.
+Every user can manage **their own ESXi host on a separate LAN** from the **My ESXi** section on the Portal:
+
+1. **Outbound-only architecture:** Runs on any Windows or Ubuntu machine (Python `3.10+`) inside the remote LAN that can reach ESXi internally and the Portal over HTTPS. No router port forwarding, public IP, VPN, or Tailscale install is needed on the remote network.
+2. **One-line installer (Wheel + SHA-256):** Clicking *Create connection command* calls `POST /api/space/pair` and returns a 32-character single-use pairing code (5-minute TTL, CSRF-protected) plus a deterministic wheel URL (`/api/connector/tig_esxi-1.0.0-py3-none-any.whl#sha256=...`) built in memory without secrets. The PowerShell/Bash command creates an isolated `~/.tig-connector/venv`, verifies the wheel checksum with `pip`, auto-pairs the account, and clears `TIG_PAIR_CODE` from the environment immediately afterward. *(A manual `TIG-Connector.zip` fallback remains available in the UI.)*
+3. **Zero-password server storage:** ESXi credentials are entered locally via `getpass`, never transmitted to the TIG server, and never written to `~/.tig-connector/`.
+4. **Certificate verification & least privilege:** Prints the full ESXi SHA-256 certificate fingerprint and requires matching the last 12 hex characters against Host Client before connecting. Sessions default to **read-only**; typing `YES` enables VM management for that session with an explicit power-control allowlist for existing VMs. **Pre-existing VMs can never be deleted.**
+
+To re-launch an already-paired connector without generating a new pairing code:
+
+```powershell
+# Windows PowerShell
+& "$HOME\.tig-connector\venv\Scripts\python.exe" -I -m tig_esxi.connector
+```
+
+```bash
+# Ubuntu Bash
+~/.tig-connector/venv/bin/python -I -m tig_esxi.connector
+```
+
+See [portal/CONNECTOR.md](portal/CONNECTOR.md) for the complete pairing and manual ZIP instructions.
+
+---
+
+## Grafana Dashboards & Discord Alerting
+
+Open Grafana at `http://192.168.1.44:3000` (default credentials on a fresh volume are `admin` / `admin` — change immediately). Both dashboard JSON files reference datasource UID `dg7yome7y6i9sf`. To create the datasource via API (prompts for Grafana password):
+
+```bash
+curl -fsS -u admin -H 'Content-Type: application/json' \
+  http://127.0.0.1:3000/api/datasources \
+  --data '{"name":"TIG InfluxDB","uid":"dg7yome7y6i9sf","type":"influxdb","access":"proxy","url":"http://influxdb:8086","jsonData":{"dbName":"telegraf","version":"InfluxQL","httpMode":"POST"}}'
+```
+
+Import both dashboards under **Dashboards → New → Import**:
+
+| File | Dashboard | Purpose |
+|---|---|---|
+| [grafana/grafana-esxi.json](grafana/grafana-esxi.json) | `windows-client-tig-stack` | Multi-device OS view filtered by `device_type` and `host` |
+| [grafana/esxi-host.json](grafana/esxi-host.json) | `TIG · ESXi Host` | Hypervisor CPU, RAM, datastore utilization, and free bytes |
+
+### Recommended Discord Alert Rules
+
+Create a **Discord** contact point in Grafana Alerting (keep the webhook URL strictly outside Git) and route rules matching label `team=tig`.
+
+| Rule | InfluxQL Expression / Source | Condition |
+|---|---|---|
+| **High CPU** | `100 - mean("usage_idle")` (`cpu = 'cpu-total'`) | `> 85%` (for `1m`) |
+| **High RAM** | `mean("used_percent")` (`mem`) | `> 90%` (for `1m`) |
+| **High Disk** | [grafana/disk-alert.influxql](grafana/disk-alert.influxql) (excludes `CDFS`/`UDF`, groups by `host, device, path`) | `> 90%` (for `1m`) |
+| **Host Down** | `SELECT count("uptime") AS "value" FROM "system" WHERE $timeFilter GROUP BY time(1m), "host" fill(0) ORDER BY time DESC LIMIT 1 OFFSET 1` | `< 1` + handle `No Data` |
+
+---
+
+## Security Model & Hardening Notes
+
+| Control Area | Implementation |
+|---|---|
+| **Authentication & Sessions** | `werkzeug.security` password hashing, random per-user 32-byte tokens, server-side SQLite sessions, `SameSite=Lax` cookies, constant-time `X-CSRF-Token` validation |
+| **HTTP Response Hardening** | `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `Referrer-Policy: no-referrer` |
+| **Telemetry Write Guard** | Basic Auth (`telegraf:<token>`), safe gzip decompression capped at `8 MiB`, strict `owned_points()` Line Protocol tag enforcement (`HTTP 403` on mismatch) |
+| **Agent Supply Chain** | SHA-256 checksum verification for Windows Telegraf archive and ESXi Connector wheel; official GPG fingerprint check for Ubuntu APT installs; whitelist regex validation before atomic config swap |
+| **ESXi Credential Safety** | Pinned 64-hex SHA-256 TLS fingerprints; no ESXi passwords persisted anywhere; SHA-256 hashed pairing codes & connector tokens in `private_hosts`; 15-minute ephemeral SOAP session cookies in `/dev/shm` |
+
+**Production Hardening Checklist (beyond lab scope):**
+- Enable InfluxDB HTTP authentication and separate read-only vs. write credentials.
+- Block external host access to ports `8086` and `3000` via host firewall rules.
+- Add registration controls / rate limiting and automated off-host backups for `portal.db`, InfluxDB, and Grafana volumes.
+- Rotate any webhook URL or token immediately if accidentally exposed in screenshots or logs.
+
+---
+
+## Testing & Verification
+
+### Syntax & Automated Smoke Tests
+
+From the repository root (with `portal/requirements.txt` installed):
+
+```bash
+python3 -m py_compile portal/app.py portal/cloud.py portal/connector.py portal/tenants.py esxi-collector/esxi_host.py
+node --check portal/static/quick.js
+node --check portal/static/hosts.js
+
+PYTHONPATH=portal python3 tests/cloud_smoke.py
+PYTHONPATH=portal python3 tests/host_smoke.py
+PYTHONPATH=portal python3 tests/quick_pair.py
+```
+
+- `tests/cloud_smoke.py`: Verifies admin-only access, CSRF checks, SOAP session reuse/logout, and pre-existing VM deletion protection using disposable SQLite & mocked ESXi calls.
+- `tests/host_smoke.py`: Verifies cross-account isolation, pairing, job delivery, power allowlist enforcement, denying deletion of existing VMs, and unpairing revocation.
+- `tests/quick_pair.py`: Verifies HTTPS-enforced wheel serving, SHA-256 integrity, automatic account binding, local-only ESXi password handling, first poll, code expiry, and replay rejection.
+
+### Live End-to-End Test (Ubuntu Docker Host)
+
+Run [check-external.py](check-external.py) **only** against URLs pointing to the local Docker deployment (cleanup deletes the synthetic `e2e_*` user from SQLite and InfluxDB):
 
 ```bash
 cd "$HOME/tig-cloud"
 python3 check-external.py http://192.168.1.44:5000
+# Optional: also verify LAN HTTPS and public HTTPS
+python3 check-external.py https://192.168.1.44 https://<your-portal-host>
 ```
 
-Khi đã có HTTPS LAN và muốn thử thêm đường truyền công khai, chạy tiếp.
+Expected: each target prints `PASS` and `Cleanup OK` with zero `FAIL` entries.
 
-```bash
-cd "$HOME/tig-cloud"
-PUBLIC_URL="$(bash start-https-tunnel.sh)" && python3 check-external.py https://192.168.1.44 "$PUBLIC_URL"
-```
+### Manual Multi-Tenant Acceptance Matrix
 
-Với mỗi địa chỉ, script tạo tài khoản ngẫu nhiên `e2e_…`, lưu cấu hình, kiểm tra URL trong hai script và `telegraf.conf`, gửi dữ liệu giả lập qua proxy, kiểm tra bốn chuỗi số liệu, đăng xuất và đăng nhập lại. Phần dọn dẹp xóa user thử trong SQLite và các series thuộc đúng owner thử trong InfluxDB.
-
-**Đạt khi mỗi URL có cả `PASS` và `Cleanup OK`, không có `FAIL`.** Script bắt ngoại lệ từng URL nên cần đọc kết quả in ra. Bài test này chưa xác nhận dịch vụ Windows, timer Linux hay việc hiển thị thực tế trên Grafana.
-
-### Test với hai tài khoản thật
-
-| Thao tác | Kết quả cần quan sát |
+| Check | Expected Result |
 |---|---|
-| Mở hai hồ sơ trình duyệt độc lập, A quản lý Windows, B quản lý Ubuntu | Mỗi Portal chỉ hiện hostname và số liệu của tài khoản tương ứng |
-| Mở `/api/metrics` trong từng phiên, sau đó thêm `?owner=ten_tai_khoan_khac` | Dữ liệu vẫn thuộc người đăng nhập. Gọi khi đã đăng xuất trả `401` |
-| Tắt Disk ở A, giữ Disk ở B | A hiện **Đã tắt**, mẫu Disk mới của A ngừng sau đồng bộ, B tiếp tục có mẫu |
-| Bật lại Disk và bật Network | Cả bốn panel có điểm mới sau các chu kỳ thu thập |
-| Chọn lần lượt từng host trong Grafana | Quản trị viên thấy cả hai máy và đúng loại thiết bị |
-| Kiểm tra dashboard ESXi | Có mẫu mới cho CPU, RAM và datastore, phân biệt được với Disk của VM |
+| Two browser sessions (User A on Windows, User B on Ubuntu) | Each sees only its own hostname, uptime, and metric series |
+| Request `/api/metrics?owner=<other_user>` | Still returns only the logged-in user's data; logged-out returns `401` |
+| Disable Disk for User A while keeping it enabled for User B | User A displays **Disabled**; User B continues receiving Disk samples |
+| Filter `device_type` and `host` in Grafana | Administrator views both devices cleanly tagged |
+| Inspect `TIG · ESXi Host` dashboard | Displays live hypervisor CPU, RAM, and datastore samples |
 
-<a id="demo"></a>
-## 8. Kịch bản bảo vệ trước GVHD · 8 phút
+---
 
-**Chuẩn bị trước buổi demo** — Mở sẵn Host Client, Grafana, một phiên Portal đã kết nối với Ubuntu trong ESXi và một cửa sổ riêng tư cho tài khoản mới. Chuẩn bị máy Windows có quyền quản trị, xác nhận Internet, URL HTTPS, đồng hồ các máy và kênh Discord. Dùng dữ liệu thật trong khoảng 5 phút gần nhất. Che token và mật khẩu khi chuyển cửa sổ.
+## Troubleshooting
 
-| Thời gian | Trình diễn | Điểm cần chứng minh |
-|---|---|---|
-| 0–1 phút | Mở Host Client, chỉ ra VM, vSwitch0 và TIG-VMFS-Data. Chuyển sang dashboard ESXi | IaaS cung cấp CPU, RAM, lưu trữ và mạng. Phân biệt tài nguyên host với tài nguyên VM |
-| 1–3 phút | Đăng ký tài khoản mới, chọn `external_client`, đặt hostname, bật cả bốn chỉ số. Chạy lệnh PowerShell đã sao chép | Người dùng tự cấp cấu hình và kết nối máy mà không cần tài khoản quản trị máy chủ |
-| 3–4 phút | Chỉ vào Online, uptime và bốn biểu đồ. Mở song song phiên Ubuntu | Hai người dùng nhìn thấy dữ liệu riêng |
-| 4–5 phút | Đổi chu kỳ 5 → 2 giây, tắt RAM, lưu. Kiểm tra thời điểm sửa cấu hình rồi bật lại | Agent tự nhận phiên bản mới. Phân biệt vòng kiểm tra 5 giây và chu kỳ lấy mẫu |
-| 5–6 phút | Chuyển sang Grafana, lọc lần lượt `external_client` và `esxi_vm` | Quản trị tập trung, host mới xuất hiện qua tag |
-| 6–8 phút | Trình diễn một cảnh báo đã chuẩn bị, xem trạng thái Grafana và thông báo Discord, sau đó khôi phục | Hệ thống phát hiện sự cố và theo dõi phục hồi |
-
-**Phương án demo Host Down** — Chỉ dùng VM khách thử nghiệm đã chọn. Đặt chu kỳ 5 giây. Chạy `sudo systemctl stop telegraf` trên VM đó, chờ Portal chuyển Offline và theo dõi rule. Chạy `sudo systemctl start telegraf` để phục hồi, xác nhận uptime có mẫu mới. Thời gian cảnh báo phụ thuộc cửa sổ truy vấn, lịch đánh giá và thời gian chờ. Nếu rule cần lâu hơn hai phút, bắt đầu thử sớm hoặc dành thêm thời gian. Nút Test của Discord chỉ kiểm tra đường gửi thông báo.
-
-**Câu kết gợi ý** — “Một người dùng có thể tự đăng ký, kết nối máy và thay đổi cách thu thập từ trình duyệt. Quản trị viên quan sát cả máy khách lẫn tài nguyên ESXi trên Grafana, đồng thời theo dõi sự cố qua Discord.”
-
-<a id="loi"></a>
-## 9. Xử lý lỗi thường gặp
-
-| Triệu chứng | Kiểm tra theo thứ tự |
+| Symptom | What to Check First |
 |---|---|
-| Portal liên tục Restarting | Xem `docker logs --tail 80 monitoring-portal`, kiểm tra cú pháp `python3 -m py_compile portal/app.py`, quyền ghi `/app/data` và trạng thái volume rồi build lại riêng Portal |
-| Không có tag host | Kiểm tra agent, đường đến `/influx/ping`, thời gian hệ thống và hostname đang lưu. Đăng ký tài khoản chưa tạo ra mẫu đo |
-| Ghi qua proxy trả 401, 403 hoặc 400 | Kiểm tra token, tag owner/host/device_type và Content-Encoding. Lấy lại lệnh từ đúng tài khoản, tránh chỉnh tay cấu hình sinh tự động |
-| Portal Online nhưng Grafana No data | Kiểm tra UID nguồn, database, thời gian, biến device_type/host và plugin đang bật. Đợi thêm hai mẫu cho Network |
-| Đổi cấu hình nhưng máy vẫn gửi số liệu cũ | Kiểm tra timer hoặc Scheduled Task, quyền dịch vụ, CA và URL tunnel. Xác nhận agent đang dùng cùng tài khoản vừa lưu |
-| Nginx không khởi động | Kiểm tra cổng 443, chứng chỉ trong `tls` và `docker compose logs --tail=30 nginx` |
-| Collector không ghi được dữ liệu | Kiểm tra mạng `tig-cloud_default`, kết nối 443, quyền kế thừa và fingerprint. Collector chờ 15 phút sau lỗi đăng nhập. Sửa thông tin rồi chạy lại Compose của collector |
-| Dashboard ESXi thiếu datastore | Kiểm tra datastore đã gắn, truy cập được, có dung lượng và tài khoản chỉ đọc nhìn thấy nó |
+| `monitoring-portal` keeps restarting | `docker logs --tail 80 monitoring-portal`, verify `/app/data` write permissions and volume mount |
+| No `host` tag appears in InfluxDB | Verify agent service/timer is running, `/influx/ping` returns `204`, host clocks are synced, and hostname matches |
+| `/influx/write` returns `401`, `403`, or `400` | Confirm account token, exact `owner`/`host`/`device_type` tags, and valid `Content-Encoding` |
+| Portal is Online, Grafana shows *No data* | Check datasource UID (`dg7yome7y6i9sf`), time range, `device_type`/`host` variables, and enabled plugins |
+| Config saved, agent keeps old metrics | Check `TIG Portal Sync` task or `tig-telegraf-update.timer`, CA trust, and HTTPS tunnel URL |
+| Nginx fails to start | Confirm port `443` is free, `./tls/portal.crt` & `portal.key` exist, and inspect `docker compose logs nginx` |
+| ESXi collector writes no samples | Verify `tig-cloud_default` network, port `443` reachability, inherited Read-only role, and `ESXI_THUMBPRINT` (collector backs off 15 minutes after `InvalidLogin`) |
+| Tailscale Funnel stops responding | Recreate both `portal` and `tailscale` together; verify `docker exec tig-tailscale tailscale funnel status` |
 
-## 10. Phạm vi sử dụng và bảo vệ dữ liệu
+---
 
-- Kho mã chứa [ứng dụng](portal/), [cấu hình triển khai](docker-compose.yml), [dashboard](grafana/) và [collector](esxi-collector/). Dữ liệu hoạt động nằm trên máy chủ. Clone Git không khôi phục được người dùng, metric, mật khẩu hoặc rule cảnh báo.
-- Giữ kín `.env`, khóa TLS, webhook, URL có token và bản sao SQLite. Khi chia sẻ ảnh hoặc log, che cả tham số truy vấn. Thay thông tin xác thực đã bị lộ.
-- Cô lập tại Portal phụ thuộc vào việc người dùng không thể truy cập trực tiếp InfluxDB. Giới hạn truy cập vào 8086, Grafana, ESXi và cổng HTTP nội bộ. Khi đưa ra môi trường vận hành lâu dài, cần bổ sung xác thực cơ sở dữ liệu, kiểm soát đăng ký, HTTPS ổn định và quy trình sao lưu, phục hồi định kỳ.
+## Authors & Academic Context
+
+Developed for **Cloud Computing — Project 20: Cloud-Based Device Management and Monitoring System**.
+
+| Name | Student ID |
+|---|---|
+| **Huỳnh Quang Vũ** | `2351010247` |
+| **Cao Văn Trường Vũ** | `2351050201` |
+| **Lương Chí Vỹ** | `2351010254` |
